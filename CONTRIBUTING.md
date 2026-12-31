@@ -61,6 +61,7 @@ you agree that your work is released under the [MIT license](LICENSE).
 
 1. First release only: remove the note *not released yet* from both READMEs.
 2. `python3 tools/version.py --set X.Y.Z`, move the *Unreleased* notes in `CHANGELOG.md`, commit.
-3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow builds, tests and creates a **draft** release.
-4. Check the draft and publish it. Packages are uploaded if `CARGO_REGISTRY_TOKEN` and
+3. Rehearse: start the *Release* workflow by hand. It builds and tests everything and publishes nothing.
+4. `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow builds, tests and creates a **draft** release.
+5. Check the draft and publish it. Packages are uploaded if `CARGO_REGISTRY_TOKEN` and
    `NUGET_API_KEY` are configured in the `registries` environment.

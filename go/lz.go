@@ -316,7 +316,7 @@ func lzDecode(c *rc, s []byte) {
 	}
 }
 
-// ---------- match finder: hash chains ----------
+// ---------- match finder: hash chains (efforts 1-3), binary trees (4-5) ----------
 
 type lzMatch struct{ len, dist uint32 } // dist: distance - 1
 
@@ -324,6 +324,7 @@ type finder struct {
 	s                  []byte
 	next               int      // next position to insert
 	h3, h4, chain      []uint32 // positions + 1; 0: empty
+	son                []uint32 // tree: two children per position
 	shift, depth, nice int
 }
 
@@ -363,9 +364,67 @@ func matchLen(a, b []byte, n int) int {
 
 type matchList [lenCount]lzMatch
 
-// find lists all matches at i worth knowing, by increasing length, and returns their number.
+// treeStep makes position i the root of the binary tree for its hash value, which
+// is sorted by the bytes that follow the positions. On the way down the tree is
+// split into the smaller and the larger ones, and the matches found are the most
+// recent ones of increasing length. If out is nil, i is only inserted. It returns
+// the number of matches.
+func (f *finder) treeStep(i, best int, out *matchList, n int) int {
+	s, son := f.s, f.son
+	left := len(s) - i
+	if left < 4 {
+		return n
+	}
+	t := s[i:]
+	limit := min(left, f.nice)
+	v := le32(t)
+	a := v * 0x9E3779B1 >> (f.shift & 31)
+	cur := int(f.h4[a])
+	f.h4[a] = uint32(i) + 1
+	if f.h3 != nil {
+		f.h3[hash3(v)] = uint32(i) + 1
+	}
+	lo, hi, l0, l1 := 2*i, 2*i+1, 0, 0 // l0, l1: bytes in common with the neighbours
+	for k := f.depth; cur != 0 && k > 0; k-- {
+		b, pair, l := s[cur-1:], 2*(cur-1), min(l0, l1)
+		l += matchLen(b[l:], t[l:], limit-l)
+		if out != nil && l > best {
+			best = l
+			if l == limit {
+				l = matchLen(b, t, min(left, lenMax))
+			}
+			out[n] = lzMatch{uint32(l), uint32(i - cur)}
+			n++
+			l = best
+		}
+		if l == limit { // as good as equal: takes its place
+			son[lo], son[hi] = son[pair], son[pair+1]
+			return n
+		}
+		if b[l] < t[l] {
+			son[lo] = uint32(cur)
+			lo, l0 = pair+1, l
+			cur = int(son[lo])
+		} else {
+			son[hi] = uint32(cur)
+			hi, l1 = pair, l
+			cur = int(son[hi])
+		}
+	}
+	son[lo], son[hi] = 0, 0
+	return n
+}
+
+// find lists all matches at i worth knowing, by increasing length, and returns
+// their number. With trees, it must be called only once per position.
 func (f *finder) find(i int, out *matchList) int {
-	f.insert(i)
+	if f.son != nil {
+		for ; f.next < i; f.next++ {
+			f.treeStep(f.next, 0, nil, 0)
+		}
+	} else {
+		f.insert(i)
+	}
 	s := f.s
 	left := len(s) - i
 	if left < 4 {
@@ -384,6 +443,10 @@ func (f *finder) find(i int, out *matchList) int {
 				n++
 			}
 		}
+	}
+	if f.son != nil {
+		f.next = i + 1
+		return f.treeStep(i, best, out, n)
 	}
 	p := int(f.h4[v*0x9E3779B1>>(f.shift&31)])
 	for k := f.depth; p != 0 && k > 0; k-- {
@@ -540,17 +603,27 @@ func (x *lzEncoder) bestRep(i int) (best uint32, r int32) {
 }
 func farTooShort(ln, d uint32) bool { return (ln == 3 && d >= 1<<12) || (ln == 4 && d >= 1<<19) }
 
+// longest returns the longest match at i, of length 0 if there is none.
+func (f *finder) longest(i int, m *matchList) lzMatch {
+	if k := f.find(i, m); k > 0 {
+		return m[k-1]
+	}
+	return lzMatch{}
+}
+
 func (x *lzEncoder) parseFast(lazy bool) {
-	var m, m2 matchList
+	var list matchList
+	var ahead lzMatch // the match at known
+	known := -1
 	misses := uint32(0)
 	n := len(x.s)
 	for x.pos < n {
-		k := x.f.find(x.pos, &m)
-		rl, r := x.bestRep(x.pos)
-		var ln, d uint32
-		if k > 0 {
-			ln, d = m[k-1].len, m[k-1].dist
+		m := ahead
+		if known != x.pos {
+			m = x.f.longest(x.pos, &list)
 		}
+		rl, r := x.bestRep(x.pos)
+		ln, d := m.len, m.dist
 		if ln != 0 && farTooShort(ln, d) {
 			ln = 0
 		}
@@ -570,12 +643,10 @@ func (x *lzEncoder) parseFast(lazy bool) {
 		}
 		misses = 0
 		if lazy && ln < uint32(x.f.nice) && x.pos+1 < n {
-			k2 := x.f.find(x.pos+1, &m2)
-			rl2, _ := x.bestRep(x.pos + 1)
-			var ln2, d2 uint32
-			if k2 > 0 {
-				ln2, d2 = m2[k2-1].len, m2[k2-1].dist
-			}
+			known = x.pos + 1
+			ahead = x.f.longest(known, &list)
+			rl2, _ := x.bestRep(known)
+			ln2, d2 := ahead.len, ahead.dist
 			if rl2+1 > ln || ln2 > ln+1 || (ln2 > ln && d2 <= d*2) || (ln2 == ln && d2 < d>>7) {
 				x.putLit()
 				continue
@@ -837,7 +908,7 @@ func lzEncode(c *rc, s []byte, effort int) {
 		h3, lazy, opt     bool
 	}{
 		{1, 32, 16, false, false, false}, {1, 32, 16, false, false, false}, {6, 48, 17, true, true, false},
-		{32, 96, 18, true, true, false}, {16, 64, 18, true, false, true}, {96, 200, 20, true, false, true},
+		{32, 96, 18, true, true, false}, {12, 64, 19, true, false, true}, {48, 200, 20, true, false, true},
 	}[effort]
 	n := len(s)
 	text, step, seen := 0, n/4096+1, 0
@@ -860,7 +931,9 @@ func lzEncode(c *rc, s []byte, effort int) {
 	if cfg.h3 {
 		x.f.h3 = make([]uint32, 1<<h3Bits)
 	}
-	if cfg.depth > 1 {
+	if cfg.opt {
+		x.f.son = make([]uint32, 2*n+2)
+	} else if cfg.depth > 1 {
 		x.f.chain = make([]uint32, n+1)
 	}
 	if cfg.opt {

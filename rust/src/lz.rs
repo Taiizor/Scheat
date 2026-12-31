@@ -272,6 +272,8 @@ struct Finder<'a> {
     h3: Vec<u32>,
     h4: Vec<u32>,
     chain: Vec<u32>,
+    /// Tree: two children per position. Empty: chains are used.
+    son: Vec<u32>,
     bits: u32,
     depth: u32,
     nice: usize,
@@ -307,10 +309,79 @@ impl Finder<'_> {
             self.next = i + 1;
         }
     }
+    /// One binary tree per hash value, sorted by the bytes that follow the positions.
+    /// Position `i` becomes the root. On the way down the tree is split into the smaller
+    /// and the larger ones, and the matches found are the most recent ones of increasing
+    /// length. Without `out`, `i` is only inserted. Returns the number of matches.
+    #[inline]
+    fn tree_step(&mut self, i: usize, mut best: usize, mut out: Option<&mut [Match; LEN_COUNT]>, mut n: usize) -> usize {
+        let s = self.s;
+        let left = s.len() - i;
+        if left < 4 {
+            return n;
+        }
+        let max = left.min(self.nice);
+        let a = self.hash4(i);
+        let mut cur = self.h4[a] as usize;
+        self.h4[a] = i as u32 + 1;
+        if !self.h3.is_empty() {
+            let a = self.hash3(i);
+            self.h3[a] = i as u32 + 1;
+        }
+        let son = &mut self.son[..];
+        let (mut lo, mut hi) = (2 * i, 2 * i + 1);
+        let (mut l0, mut l1) = (0, 0); // bytes in common with the neighbours
+        for _ in 0..self.depth {
+            if cur == 0 {
+                break;
+            }
+            let (b, pair) = (cur - 1, 2 * (cur - 1));
+            let mut l: usize = l0.min(l1);
+            l += match_len(s, b + l, i + l, max - l);
+            if let Some(out) = out.as_deref_mut().filter(|_| l > best) {
+                best = l;
+                let len = if l == max { match_len(s, b, i, left.min(LEN_MAX)) } else { l };
+                out[n] = Match { len: len as u32, dist: (i - cur) as u32 };
+                n += 1;
+            }
+            if l == max {
+                // as good as equal: takes its place
+                (son[lo], son[hi]) = (son[pair], son[pair + 1]);
+                return n;
+            }
+            if s[b + l] < s[i + l] {
+                son[lo] = cur as u32;
+                (lo, l0) = (pair + 1, l);
+                cur = son[lo] as usize;
+            } else {
+                son[hi] = cur as u32;
+                (hi, l1) = (pair, l);
+                cur = son[hi] as usize;
+            }
+        }
+        (son[lo], son[hi]) = (0, 0);
+        n
+    }
+    /// The longest match at `i`, of length 0 if there is none.
+    #[inline]
+    fn longest(&mut self, i: usize, list: &mut [Match; LEN_COUNT]) -> Match {
+        match self.find(i, list) {
+            0 => Match::default(),
+            k => list[k - 1],
+        }
+    }
     /// All matches at `i` worth knowing, by increasing length. Returns their number.
+    /// With trees, it must be called only once per position.
     #[inline]
     fn find(&mut self, i: usize, out: &mut [Match; LEN_COUNT]) -> usize {
-        self.insert(i);
+        if self.son.is_empty() {
+            self.insert(i);
+        } else {
+            while self.next < i {
+                self.tree_step(self.next, 0, None, 0);
+                self.next += 1;
+            }
+        }
         let s = self.s;
         let left = s.len() - i;
         if left < 4 {
@@ -329,6 +400,10 @@ impl Finder<'_> {
                     n += 1;
                 }
             }
+        }
+        if !self.son.is_empty() {
+            self.next = i + 1;
+            return self.tree_step(i, best, Some(out), n);
         }
         let mut p = self.h4[self.hash4(i)] as usize;
         for _ in 0..self.depth {
@@ -432,13 +507,14 @@ impl Enc<'_, '_> {
     }
 
     fn parse_fast(&mut self, lazy: bool) {
-        let mut m = [Match::default(); LEN_COUNT];
+        let mut list = [Match::default(); LEN_COUNT];
+        let (mut known, mut ahead) = (usize::MAX, Match::default()); // `ahead`: the match at `known`
         let mut misses = 0usize;
         let n = self.s.len();
         while self.pos < n {
-            let k = self.f.find(self.pos, &mut m);
+            let m = if known == self.pos { ahead } else { self.f.longest(self.pos, &mut list) };
             let (rl, r) = self.best_rep(self.pos);
-            let (mut len, d) = if k > 0 { (m[k - 1].len as usize, m[k - 1].dist) } else { (0, 0) };
+            let (mut len, d) = (m.len as usize, m.dist);
             if (len == 3 && d >= 1 << 12) || (len == 4 && d >= 1 << 19) {
                 len = 0; // too far for so little
             }
@@ -458,9 +534,10 @@ impl Enc<'_, '_> {
             }
             misses = 0;
             if lazy && len < self.f.nice && self.pos + 1 < n {
-                let k2 = self.f.find(self.pos + 1, &mut m);
-                let (rl2, _) = self.best_rep(self.pos + 1);
-                let (len2, d2) = if k2 > 0 { (m[k2 - 1].len as usize, m[k2 - 1].dist) } else { (0, 0) };
+                known = self.pos + 1;
+                ahead = self.f.longest(known, &mut list);
+                let (rl2, _) = self.best_rep(known);
+                let (len2, d2) = (ahead.len as usize, ahead.dist);
                 if rl2 + 1 > len || len2 > len + 1 || (len2 > len && d2 <= d.wrapping_mul(2)) || (len2 == len && d2 < d >> 7) {
                     self.put_lit();
                     continue;
@@ -704,8 +781,8 @@ pub(crate) fn lz_encode(c: &mut Rc, s: &[u8], effort: usize) {
         Cfg(1, 32, 16, false, false, false),
         Cfg(6, 48, 17, true, true, false),
         Cfg(32, 96, 18, true, true, false),
-        Cfg(16, 64, 18, true, false, true),
-        Cfg(96, 200, 20, true, false, true),
+        Cfg(12, 64, 19, true, false, true),
+        Cfg(48, 200, 20, true, false, true),
     ];
     let Cfg(depth, nice, mut bits, h3, lazy, optimal) = CFG[effort];
     let n = s.len();
@@ -724,7 +801,8 @@ pub(crate) fn lz_encode(c: &mut Rc, s: &[u8], effort: usize) {
         next: 0,
         h3: vec![0; if h3 { 1 << H3_BITS } else { 0 }],
         h4: vec![0; 1 << bits],
-        chain: vec![0; if depth > 1 { n } else { 0 }],
+        chain: vec![0; if depth > 1 && !optimal { n } else { 0 }],
+        son: vec![0; if optimal { 2 * n + 2 } else { 0 }],
         bits,
         depth,
         nice,

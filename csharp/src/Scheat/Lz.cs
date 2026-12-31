@@ -186,7 +186,7 @@ internal static unsafe class Lz
         private readonly record struct Cfg(int Depth, int Nice, int Bits, bool H3, bool Lazy, bool Opt);
         private static readonly Cfg[] Config = [
             new(1, 32, 16, false, false, false), new(1, 32, 16, false, false, false), new(6, 48, 17, true, true, false),
-            new(32, 96, 18, true, true, false), new(16, 64, 18, true, false, true), new(96, 200, 20, true, false, true)];
+            new(32, 96, 18, true, true, false), new(12, 64, 19, true, false, true), new(48, 200, 20, true, false, true)];
 
         private readonly Rc _c;
         private readonly Block _model;
@@ -197,12 +197,12 @@ internal static unsafe class Lz
         private readonly Cfg _cfg;
         private long _pos;
         private Hist _h;
-        /* match finder: hash chains. The tables hold positions + 1; 0: empty */
+        /* match finder: hash chains (efforts 1-3), binary trees (4-5). The tables hold positions + 1; 0: empty */
         private long _next;                                     /* next position to insert */
         private readonly int _bits;
         private readonly Block _mem4;
         private readonly Block? _mem3, _memChain;
-        private readonly uint* _h4, _h3, _chain;
+        private readonly uint* _h4, _h3, _chain, _son;           /* _son: two children per position */
 
         public Enc(Rc c, byte* s, long n, int effort)
         {
@@ -220,7 +220,8 @@ internal static unsafe class Lz
             _mem4 = new Block(4L << _bits);
             _h4 = (uint*)_mem4.P;
             if (_cfg.H3) { _mem3 = new Block(4L << H3_BITS); _h3 = (uint*)_mem3.P; }
-            if (_cfg.Depth > 1) { _memChain = new Block(n * 4 + 4, zero: false); _chain = (uint*)_memChain.P; }
+            if (_cfg.Opt) { _memChain = new Block(n * 8 + 8, zero: false); _son = (uint*)_memChain.P; }
+            else if (_cfg.Depth > 1) { _memChain = new Block(n * 4 + 4, zero: false); _chain = (uint*)_memChain.P; }
         }
         public void Run()
         {
@@ -255,10 +256,44 @@ internal static unsafe class Lz
             }
             _next = next;
         }
-        /// <summary>All matches at i worth knowing, by increasing length (at most LEN_COUNT). Returns their number.</summary>
+        /// <summary>One binary tree per hash value, sorted by the bytes that follow the positions. Position i becomes the
+        /// root. On the way down the tree is split into the smaller and the larger ones, and the matches found are the most
+        /// recent ones of increasing length. If o is null, i is only inserted. Returns the number of matches.</summary>
+        private int TreeStep(long i, int best, Match* o, int n)
+        {
+            long left = _n - i;
+            if (left < 4) return n;
+            byte* s = _s, t = s + i;
+            int max = (int)Math.Min(left, _cfg.Nice), l0 = 0, l1 = 0; /* l0, l1: bytes in common with the neighbours */
+            uint v = Le32(t), a = v * 0x9E3779B1u >> (32 - _bits), cur = _h4[a];
+            uint* lo = _son + 2 * i, hi = lo + 1;
+            _h4[a] = (uint)i + 1;
+            if (_h3 != null) _h3[(v << 8) * 0x9E3779B1u >> (32 - H3_BITS)] = (uint)i + 1;
+            for (int k = _cfg.Depth; cur != 0 && k > 0; k--)
+            {
+                byte* b = s + cur - 1;
+                uint* pair = _son + 2 * (long)(cur - 1);
+                int l = Math.Min(l0, l1);
+                l += MatchLen(b + l, t + l, max - l);
+                if (o != null && l > best)
+                {
+                    best = l;
+                    o[n].Len = (uint)(l == max ? MatchLen(b, t, (int)Math.Min(left, LEN_MAX)) : l);
+                    o[n++].Dist = (uint)i - cur;
+                }
+                if (l == max) { *lo = pair[0]; *hi = pair[1]; return n; } /* as good as equal: takes its place */
+                if (b[l] < t[l]) { *lo = cur; lo = pair + 1; cur = *lo; l0 = l; }
+                else { *hi = cur; hi = pair; cur = *hi; l1 = l; }
+            }
+            *lo = *hi = 0;
+            return n;
+        }
+        /// <summary>All matches at i worth knowing, by increasing length (at most LEN_COUNT). Returns their number. With
+        /// trees, it must be called only once per position.</summary>
         private int Find(long i, Match* o)
         {
-            Insert(i);
+            if (_son != null) for (; _next < i; _next++) TreeStep(_next, 0, null, 0);
+            else Insert(i);
             long left = _n - i;
             if (left < 4) return 0;
             byte* s = _s, here = s + i;
@@ -274,6 +309,7 @@ internal static unsafe class Lz
                     if (l > best) { best = l; o[n].Len = (uint)l; o[n++].Dist = (uint)i - p; }
                 }
             }
+            if (_son != null) { _next = i + 1; return TreeStep(i, best, o, n); }
             p = _h4[v * 0x9E3779B1u >> (32 - _bits)];
             for (int k = _cfg.Depth; p != 0 && k > 0; k--)
             {
@@ -358,15 +394,24 @@ internal static unsafe class Lz
         }
         private static bool FarTooShort(uint len, uint d) => (len == 3 && d >= 1u << 12) || (len == 4 && d >= 1u << 19);
 
+        /// <summary>The longest match at i, of length 0 if there is none.</summary>
+        private Match Longest(long i, Match* list)
+        {
+            int k = Find(i, list);
+            return k != 0 ? list[k - 1] : default;
+        }
         [SkipLocalsInit]
         private void ParseFast()
         {
-            Match* m = stackalloc Match[LEN_COUNT], m2 = stackalloc Match[LEN_COUNT];
+            Match* list = stackalloc Match[LEN_COUNT];
+            Match ahead = default;                              /* the match at `known` */
+            long known = -1;
             uint misses = 0;
             while (_pos < _n)
             {
-                int r = 0, k = Find(_pos, m);
-                uint rl = BestRep(_pos, ref r), len = k != 0 ? m[k - 1].Len : 0, d = k != 0 ? m[k - 1].Dist : 0;
+                int r = 0;
+                Match m = known == _pos ? ahead : Longest(_pos, list);
+                uint rl = BestRep(_pos, ref r), len = m.Len, d = m.Dist;
                 if (len != 0 && FarTooShort(len, d)) len = 0;
                 if (rl != 0 && (rl + 1 >= len || (rl + 2 >= len && d >= 512) || (rl + 3 >= len && d >= 32768)))
                 {
@@ -385,8 +430,10 @@ internal static unsafe class Lz
                 misses = 0;
                 if (_cfg.Lazy && len < (uint)_cfg.Nice && _pos + 1 < _n)
                 {
-                    int r2 = 0, k2 = Find(_pos + 1, m2);
-                    uint rl2 = BestRep(_pos + 1, ref r2), len2 = k2 != 0 ? m2[k2 - 1].Len : 0, d2 = k2 != 0 ? m2[k2 - 1].Dist : 0;
+                    int r2 = 0;
+                    known = _pos + 1;
+                    ahead = Longest(known, list);
+                    uint rl2 = BestRep(known, ref r2), len2 = ahead.Len, d2 = ahead.Dist;
                     if (rl2 + 1 > len || len2 > len + 1 || (len2 > len && d2 <= d * 2) || (len2 == len && d2 < d >> 7)) { PutLit(); continue; }
                 }
                 PutMatch(4, len, d);

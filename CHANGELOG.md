@@ -6,6 +6,26 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+Programs become much smaller, and large inputs are compressed several times faster.
+
+### Added
+
+- Machine code for x86 and x64 is recognised wherever it is, and the addresses in it are made absolute
+  and stored separately. This replaces the branch filter for x86, which only knew calls and only
+  worked for whole program files.
+- Shorter copies of distant data are found, down to 256 bytes in binary data.
+
+### Changed
+
+- **Archives that use the new layers need Scheat 1.2 or newer**; this affects most archives that
+  contain programs. Older versions refuse them and say that the file was written by a newer version.
+  Files of 1.0 and 1.1 can still be read.
+- Levels 5 to 7 use frames of 256 MiB instead of 128 MiB. This finds more repeats, and needs more
+  memory for inputs of more than 128 MiB. `--frame-size` and the options of the libraries restore the old size.
+- Levels 6 and 7 keep more processors busy with large inputs.
+- Data without compressed streams is searched for them up to 7 times faster, mostly noticeable at
+  levels 2 to 5.
+
 ## [1.1.0]
 
 The output is the same as that of 1.0.0, byte for byte.

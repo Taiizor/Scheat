@@ -7,7 +7,7 @@ input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── gr
                                   │            │                │
                                   │            │                └ coded in parallel
                                   │            └ text, records, pixels, sound or noise?
-                                  └ unpack ZIP/PDF/PNG/JPEG/..., branch filter, long repeats
+                                  └ unpack ZIP/PDF/PNG/JPEG/..., machine code, long repeats
 ```
 
 | Step | C | Rust | Go | C# |
@@ -15,7 +15,8 @@ input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── gr
 | Public API, frames, jobs | `frame.c` | `frame.rs`, `lib.rs` | `frame.go`, `scheat.go` | `Frame.cs`, `ScheatCodec.cs` |
 | Finding and rebuilding streams | `recompress.c` | `recompress.rs` | `recompress.go` | `Recompress.cs` |
 | Deflate / JPEG / GIF | `deflate.c`, `jpeg.c`, `gif.c` | `deflate.rs`, `jpeg.rs`, `gif.rs` | `deflate.go`, `jpeg.go`, `gif.go` | `Deflate.cs`, `Jpeg.cs`, `Gif.cs` |
-| Branch filter, long repeats | `filters.c` | `filters.rs` | `filters.go` | `Filters.cs` |
+| Machine code (x86) | `split.c` | `split.rs` | `split.go` | `Split.cs` |
+| Branch filter (ARM64), long repeats | `filters.c` | `filters.rs` | `filters.go` | `Filters.cs` |
 | Uncompressed pictures and sound | `media.c` | `media.rs` | `media.go` | `Media.cs` |
 | Choosing a model per segment | `analyse.c` | `analyse.rs` | `analyse.go` | `Analyse.cs` |
 | Dictionary coder (levels 1-5) | `lz.c` | `lz.rs` | `lz.go` | `Lz.cs` |
@@ -34,11 +35,17 @@ The command line tool exists once, in C (`c/cli`).
 | 2 | LZ, lazy, 6 candidates | yes | – | 4 MiB | 64 MiB |
 | 3 | LZ, lazy, 32 candidates | yes | yes | 8 MiB | 64 MiB |
 | 4 | LZ, optimal parsing, binary trees, 12 steps | yes | yes | 8 MiB | 64 MiB |
-| 5 | LZ, optimal parsing, binary trees, 48 steps | yes | yes | 16 MiB | 128 MiB |
-| 6 | mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
-| 7 | mixing, 9-10 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
+| 5 | LZ, optimal parsing, binary trees, 48 steps | yes | yes | 16 MiB | 256 MiB |
+| 6 | mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 32 | 256 MiB |
+| 7 | mixing, 9-10 contexts | yes | yes | 0.5-8 MiB, at most 32 | 256 MiB |
 | 8 | mixing, 9-10 contexts, larger tables | yes | yes | 4-8 MiB, at most 8 | 256 MiB |
 | 9 | mixing, 14 contexts | yes | yes | one | 512 MiB |
+
+With context mixing, more than four groups are only formed if each gets 8 MiB, and then a multiple of
+four, so that no processor waits for the last ones.
+
+Layers are applied at every level except 0. Machine code is recognised by its content, not by file
+headers: programs inside archives, installers and parts of programs count, too.
 
 ## Principles
 
@@ -51,7 +58,8 @@ unusual is simply left alone.
 **Parallelism without losing much.** Context mixing learns while it codes, so
 independent blocks would each start knowing nothing. The first part of the data is
 therefore coded alone (the *warm-up*), and every group starts with a copy of that model.
-Copies of data in other groups are removed beforehand by the long-repeat layer.
+Copies of data in other groups are removed beforehand by the long-repeat layer; copies in
+the same group only if they are very long, because the coder handles the others better.
 
 **Same input, same output.** The number of threads, the processor, the compiler and the
 programming language never influence the result. This makes results reproducible and

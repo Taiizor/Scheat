@@ -79,8 +79,8 @@ type Options struct {
 
 	// FrameSize is the number of input bytes per frame. Frames are independent
 	// of each other, and one of them has to fit into memory several times.
-	// 0 means a size chosen by level: 64 MiB for levels up to 4, 128 MiB up to 7,
-	// 256 MiB for level 8, 512 MiB for level 9. Values below 64 KiB are raised
+	// 0 means a size chosen by level: 64 MiB for levels up to 4, 256 MiB up to 8,
+	// 512 MiB for level 9. Values below 64 KiB are raised
 	// to 64 KiB, values above MaxFrameSize are an error.
 	FrameSize int
 }

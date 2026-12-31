@@ -233,6 +233,17 @@ def machine_code(blocks, wide):
 # code in 32 and 64 bits, data in between, and an end in the middle of a block
 save("machine.bin", text[:4096] + machine_code(5, False) + text[4096:16384] + machine_code(6, True) + machine_code(1, True)[:2500])
 
+def arm64():
+    """An ELF program for ARM64. Its code section goes on beyond the end of the data, as in a frame that cuts a program."""
+    code = bytearray()
+    targets = [R.randrange(0, 12000) for _ in range(40)]
+    while len(code) < 48000:
+        code += struct.pack("<I", R.choice([0xD503201F, 0xA9BF7BFD, 0x910003FD, 0xF9400000 | R.randrange(1 << 10), 0xAA0003E0 | R.randrange(32) << 16]))
+        code += struct.pack("<I", 0x94000000 | (R.choice(targets) - len(code) // 4) & 0x3FFFFFF)
+    head = b"\x7fELF\2\1\1" + bytes(9) + struct.pack("<HHIQQQIHHHHHH", 2, 183, 1, 0x400200, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+    return (head + struct.pack("<IIQQQQQQ", 1, 5, 512, 0x400200, 0x400200, 90000, 90000, 65536)).ljust(512, b"\0") + bytes(code)
+save("arm64.elf", arm64())
+
 def copies_gz():
     """1.4 MB made of a few pieces in random order, each a little different: copies of a few hundred bytes."""
     pieces = [bytearray(R.randrange(256) if R.random() < 0.3 else R.randrange(8) for _ in range(R.randrange(300, 1500))) for _ in range(9)]

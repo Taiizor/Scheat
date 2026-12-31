@@ -154,7 +154,7 @@ offers.
 1. **Unpack.** Compressed streams inside the data are found and decoded. To restore them exactly,
    Scheat predicts the decisions of the program that made them and stores only the differences,
    often a few hundred bytes. A stream that cannot be rebuilt exactly is left alone.
-2. **Transform.** Call targets in executables become absolute; long repeats are removed.
+2. **Transform.** Addresses in machine code become absolute; long repeats are removed.
 3. **Recognise.** Every 32 KB, Scheat decides what it is looking at: text, records, pixels, samples
    or noise.
 4. **Predict and code.** Levels 1-5 use a dictionary coder in the tradition of LZMA. Levels 6-9 let many

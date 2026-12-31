@@ -127,7 +127,7 @@ açarken her kütüphanede bulunan çıktı ve bellek sınırlarını kullanın.
 1. **Aç.** Verinin içindeki sıkışık akışlar bulunur ve çözülür. Birebir geri kurabilmek için Scheat, o
    akışı yazan programın kararlarını tahmin eder ve yalnızca farkları saklar; bu çoğu zaman birkaç yüz
    bayttır. Birebir kurulamayan akışa dokunulmaz.
-2. **Dönüştür.** Programlardaki çağrı adresleri mutlak hâle getirilir, uzun tekrarlar çıkarılır.
+2. **Dönüştür.** Makine kodundaki adresler mutlak hâle getirilir, uzun tekrarlar çıkarılır.
 3. **Tanı.** Her 32 KB'ta bir neye baktığına karar verir: metin, kayıt, piksel, ses örneği ya da gürültü.
 4. **Tahmin et ve kodla.** 1-5. düzeyler LZMA geleneğinde bir sözlük kodlayıcı kullanır. 6-9. düzeylerde
    PAQ geleneğinde çok sayıda küçük model her bit için oy verir. Resim ve ses, komşularından tahmin

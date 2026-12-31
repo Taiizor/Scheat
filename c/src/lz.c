@@ -127,12 +127,13 @@ void lz_decode(Env *e, Rc *c, u8 *s, size_t n) {
     sch_free(e, m);
 }
 
-/* ---------- match finder: hash chains ---------- */
+/* ---------- match finder: hash chains (efforts 1-3), binary trees (4-5) ---------- */
 typedef struct { u32 len, dist; } Match;                /* dist: distance - 1 */
 typedef struct {
     const u8 *s;
     size_t n, next;                                     /* next position to insert */
     u32 *h3, *h4, *chain;                               /* positions + 1; 0: empty */
+    u32 *son;                                           /* tree: two children per position */
     int bits, depth, nice;
 } Finder;
 #define H3_BITS 14
@@ -153,9 +154,38 @@ static u32 match_len(const u8 *a, const u8 *b, u32 max) {
     while (l < max && a[l] == b[l]) l++;
     return l;
 }
-/* All matches at i worth knowing, by increasing length. Returns their number. */
+/* One binary tree per hash value, sorted by the bytes that follow the positions. Position i becomes
+ * the root. On the way down the tree is split into the smaller and the larger ones, and the matches
+ * found are the most recent ones of increasing length. out NULL: insert only. Returns their number. */
+static int tree_step(Finder *f, size_t i, u32 best, Match *out, int n) {
+    const size_t left = f->n - i;
+    if (left < 4) return n;
+    const u8 *s = f->s, *t = s + i;
+    const u32 max = (u32)min_sz(left, (size_t)f->nice), a = hash4(f, i);
+    u32 cur = f->h4[a], *lo = f->son + 2 * i, *hi = lo + 1, l0 = 0, l1 = 0; /* l0, l1: common with neighbours */
+    f->h4[a] = (u32)i + 1;
+    if (f->h3) f->h3[hash3(f, i)] = (u32)i + 1;
+    for (int k = f->depth; cur && k > 0; k--) {
+        const u8 *b = s + cur - 1;
+        u32 *pair = f->son + 2 * ((size_t)cur - 1), l = l0 < l1 ? l0 : l1;
+        PREFETCH(pair);
+        while (l < max && b[l] == t[l]) l++;
+        if (out && l > best) {
+            best = l;
+            out[n].len = l == max ? match_len(b, t, (u32)min_sz(left, LEN_MAX)) : l;
+            out[n++].dist = (u32)(i - cur);
+        }
+        if (l == max) { *lo = pair[0]; *hi = pair[1]; return n; } /* as good as equal: takes its place */
+        if (b[l] < t[l]) { *lo = cur; lo = pair + 1; cur = *lo; l0 = l; }
+        else { *hi = cur; hi = pair; cur = *hi; l1 = l; }
+    }
+    *lo = *hi = 0;
+    return n;
+}
+/* All matches at i worth knowing, by increasing length. Returns their number. With trees, only once per i. */
 static int find(Finder *f, size_t i, Match *out) {
-    insert(f, i);
+    if (f->son) for (; f->next < i; f->next++) tree_step(f, f->next, 0, NULL, 0);
+    else insert(f, i);
     const size_t left = f->n - i;
     if (left < 4) return 0;
     const u8 *s = f->s;
@@ -169,6 +199,7 @@ static int find(Finder *f, size_t i, Match *out) {
             if (l > best) { best = l; out[n].len = l; out[n++].dist = (u32)(i - p); }
         }
     }
+    if (f->son) { f->next = i + 1; return tree_step(f, i, best, out, n); }
     u32 p = f->h4[hash4(f, i)];
     for (int k = f->depth; p && k > 0; k--) {
         const u8 *a = s + p - 1;
@@ -244,12 +275,19 @@ static u32 best_rep(const Enc *x, size_t i, int *r) {
 }
 static int far_too_short(u32 len, u32 d) { return (len == 3 && d >= 1u << 12) || (len == 4 && d >= 1u << 19); }
 
+static Match longest(Finder *f, size_t i) {
+    Match m[LEN_COUNT], none = { 0, 0 };
+    const int k = find(f, i, m);
+    return k ? m[k - 1] : none;
+}
 static void parse_fast(Enc *x, int lazy) {
-    Match m[LEN_COUNT];
+    Match m, ahead = { 0, 0 };
+    size_t known = x->n;                                /* `ahead` is the match at this position */
     u32 misses = 0;
     while (x->pos < x->n) {
-        int r = 0, k = find(&x->f, x->pos, m);
-        u32 rl = best_rep(x, x->pos, &r), len = k ? m[k - 1].len : 0, d = k ? m[k - 1].dist : 0;
+        int r = 0;
+        m = known == x->pos ? ahead : longest(&x->f, x->pos);
+        u32 rl = best_rep(x, x->pos, &r), len = m.len, d = m.dist;
         if (len && far_too_short(len, d)) len = 0;
         if (rl && (rl + 1 >= len || (rl + 2 >= len && d >= 512) || (rl + 3 >= len && d >= 32768))) {
             put_match(x, r, rl, 0);
@@ -265,10 +303,10 @@ static void parse_fast(Enc *x, int lazy) {
         }
         misses = 0;
         if (lazy && len < (u32)x->f.nice && x->pos + 1 < x->n) {
-            Match m2[LEN_COUNT];
             int r2 = 0;
-            const int k2 = find(&x->f, x->pos + 1, m2);
-            const u32 rl2 = best_rep(x, x->pos + 1, &r2), len2 = k2 ? m2[k2 - 1].len : 0, d2 = k2 ? m2[k2 - 1].dist : 0;
+            known = x->pos + 1;
+            ahead = longest(&x->f, known);
+            const u32 rl2 = best_rep(x, known, &r2), len2 = ahead.len, d2 = ahead.dist;
             if (rl2 + 1 > len || len2 > len + 1 || (len2 > len && d2 <= d * 2) || (len2 == len && d2 < d >> 7)) { put_lit(x); continue; }
         }
         put_match(x, 4, len, d);
@@ -410,11 +448,11 @@ static void parse_optimal(Enc *x) {
 }
 
 void lz_encode(Env *e, Rc *c, const u8 *s, size_t n, int effort) {
-    static const struct { short depth, nice; u8 bits, h3, lazy, opt; } cfg[6] = {
+    static const struct { short depth, nice; u8 bits, h3, lazy, opt; /* and trees */ } cfg[6] = {
         { 1, 32, 16, 0, 0, 0 }, { 1, 32, 16, 0, 0, 0 }, { 6, 48, 17, 1, 1, 0 },
-        { 32, 96, 18, 1, 1, 0 }, { 16, 64, 18, 1, 0, 1 }, { 96, 200, 20, 1, 0, 1 },
+        { 32, 96, 18, 1, 1, 0 }, { 12, 64, 19, 1, 0, 1 }, { 48, 200, 20, 1, 0, 1 },
     };
-    Enc x = { e, c, lz_new(e), s, n, 0, 0, { { 0, 0, 0, 0 }, 0 }, { s, n, 0, NULL, NULL, NULL, 0, 0, 0 } };
+    Enc x = { e, c, lz_new(e), s, n, 0, 0, { { 0, 0, 0, 0 }, 0 }, { s, n, 0, NULL, NULL, NULL, NULL, 0, 0, 0 } };
     size_t text = 0, step = n / 4096 + 1, seen = 0;
     for (size_t i = 0; i < n; i += step, seen++) text += (s[i] >= 32 && s[i] < 127) || s[i] == 10 || s[i] == 13 || s[i] == 9;
     x.pmask = text * 10 < seen * 8 ? 3 : 0;             /* binary data is often aligned to 4 bytes */
@@ -426,11 +464,13 @@ void lz_encode(Env *e, Rc *c, const u8 *s, size_t n, int effort) {
     x.f.nice = cfg[effort].nice;
     x.f.h4 = sch_alloc(e, sizeof(u32) << bits);
     if (cfg[effort].h3) x.f.h3 = sch_alloc(e, sizeof(u32) << H3_BITS);
-    if (cfg[effort].depth > 1) x.f.chain = sch_alloc_raw(e, n * sizeof(u32) + 4);
+    if (cfg[effort].opt) x.f.son = sch_alloc_raw(e, n * 2 * sizeof(u32) + 8);
+    else if (cfg[effort].depth > 1) x.f.chain = sch_alloc_raw(e, n * sizeof(u32) + 4);
     if (cfg[effort].opt) parse_optimal(&x);
     else parse_fast(&x, cfg[effort].lazy);
     sch_free(e, x.f.h4);
     sch_free(e, x.f.h3);
     sch_free(e, x.f.chain);
+    sch_free(e, x.f.son);
     sch_free(e, x.m);
 }

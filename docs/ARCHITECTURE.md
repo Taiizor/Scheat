@@ -33,8 +33,8 @@ The command line tool exists once, in C (`c/cli`).
 | 1 | LZ, greedy, one candidate | – | – | 4 MiB | 64 MiB |
 | 2 | LZ, lazy, 6 candidates | yes | – | 4 MiB | 64 MiB |
 | 3 | LZ, lazy, 32 candidates | yes | yes | 8 MiB | 64 MiB |
-| 4 | LZ, optimal parsing, 16 candidates | yes | yes | 8 MiB | 64 MiB |
-| 5 | LZ, optimal parsing, 96 candidates | yes | yes | 16 MiB | 128 MiB |
+| 4 | LZ, optimal parsing, binary trees, 12 steps | yes | yes | 8 MiB | 64 MiB |
+| 5 | LZ, optimal parsing, binary trees, 48 steps | yes | yes | 16 MiB | 128 MiB |
 | 6 | mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
 | 7 | mixing, 9-10 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
 | 8 | mixing, 9-10 contexts, larger tables | yes | yes | 4-8 MiB, at most 8 | 256 MiB |

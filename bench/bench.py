@@ -178,6 +178,7 @@ def sizes(args):
 def speed(args):
     r = load()
     r["system"] = {"cpu": next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), platform.processor()), "os": platform.platform()}
+    r["memory_floor"] = run("true")[1]  # the system counts at least the memory of this script
     r["versions"] = {}
     for p, (_, _, v) in PROGRAMS.items():
         out = subprocess.run(v, shell=True, capture_output=True, text=True)
@@ -188,7 +189,9 @@ def speed(args):
         total = [0, 0, 0, 0, 0]
         for name in args.set.split(","):
             f = CORPUS / name
-            _, (c, cm, d, dm) = round_trip(p, f, args.repeat)
+            size, (c, cm, d, dm) = round_trip(p, f, args.repeat)
+            if size != r["sizes"].get(p, {}).get(name, size):
+                print(f"{p}: {name} has {size} bytes, not the same as in the size test")
             total = [total[0] + f.stat().st_size, total[1] + c, max(total[2], cm), total[3] + d, max(total[4], dm)]
         n, c, cm, d, dm = total
         r["speed"][p] = {"set": args.set, "bytes": n, "compress": n / c / 1e6, "decompress": n / d / 1e6, "compress_mem": cm, "decompress_mem": dm}

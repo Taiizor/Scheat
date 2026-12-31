@@ -1,4 +1,5 @@
 """Turns bench/results.json into docs/BENCHMARKS.md. Called by bench.py report."""
+import math
 
 RIVALS = ["gzip -9", "lz4 -12", "bzip2 -9", "zstd -3", "zstd -19", "zstd -22 long", "brotli -11", "xz -9e", "7z LZMA2 ultra", "7z PPMd ultra", "rar -m5", "bzip3", "zpaq -m5"]
 OURS = [f"scheat -{l}" for l in range(10)]
@@ -14,6 +15,8 @@ def table(head, rows, align=None):
     return "\n".join(["| " + " | ".join(head) + " |", "|" + "|".join(align) + "|"] + ["| " + " | ".join(str(c) for c in r) + " |" for r in rows])
 
 def write(r, programs, path):
+    floor = 5 * math.ceil((r.get("memory_floor", 0) + 1) / 5)
+    mem = lambda v: f"{v:.0f}" if v > floor else f"< {floor}"
     files, sizes, speed = r["files"], r["sizes"], r["speed"]
     silesia = sorted(f for f in files if f.startswith("silesia/"))
     every = sorted(f for f in files if f.startswith("everyday/"))
@@ -64,13 +67,14 @@ def write(r, programs, path):
         s0 = next(iter(speed.values()))
         names = ", ".join(x.split("/")[1] for x in s0["set"].split(","))
         w(f"\n## Speed and memory\n\nOne thread, {mb(s0['bytes'])} MB ({names}), wall-clock time including program start. "
+          "At levels 1-5, Scheat decompresses its result and compares it with the original before it reports success; this is included. "
           "Scheat, zstd, xz and 7-Zip can also use several threads. Real speed depends on the data: images and sound decompress faster than text at levels 6-9.\n")
         rows = []
         for p in RIVALS + OURS:
             if p in speed:
                 x = speed[p]
                 size = sum(sizes[p][f] for f in x["set"].split(","))
-                rows.append([f"**{p}**" if p.startswith("scheat") else p, f"{100 * size / x['bytes']:.2f}", f"{x['compress']:.2f}", f"{x['decompress']:.2f}", f"{x['compress_mem']:.0f}", f"{x['decompress_mem']:.0f}"])
+                rows.append([f"**{p}**" if p.startswith("scheat") else p, f"{100 * size / x['bytes']:.2f}", f"{x['compress']:.2f}", f"{x['decompress']:.2f}", mem(x["compress_mem"]), mem(x["decompress_mem"])])
         w(table(["Program", "Size %", "Compress MB/s", "Decompress MB/s", "Compress MiB", "Decompress MiB"], rows))
 
     # ---------------- where Scheat loses

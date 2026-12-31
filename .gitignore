@@ -26,3 +26,5 @@ __pycache__/
 .idea/
 *.swp
 .DS_Store
+# test data is never build output
+!/testdata/**

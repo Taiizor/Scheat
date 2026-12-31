@@ -26,10 +26,16 @@ of input, depending on the level.
 | flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; others must be 0 |
 | content size | varint | at most 2^30 |
 | body size | varint | bytes after the header, checksum included |
-| memory | varint | MiB a single-threaded decoder needs, rounded up; informative |
+| memory | varint | MiB a single-threaded decoder needs, rounded up (see below) |
 | header check | u16 | low 16 bits of XXH64 (seed 0) over all previous header bytes |
 | body | | see below |
 | content check | u64 | XXH64 (seed 0) of the content |
+
+*Memory* is an upper bound that decoders must enforce, so that callers can rely on it: a frame
+whose plan needs more than the header says is damaged. The requirement in bytes is the content
+size, plus the largest intermediate size (content, the input of any layer, or T), plus, if there
+are general segments, their total size divided by the number of groups and the size of one model
+(two if W > 0) as computed by `plan_memory` in `frame.c`. Stored frames say 0.
 
 Unknown versions and unknown flag bits must be refused. If the *stored* flag is set,
 the body is the content itself followed by the content check.
@@ -188,7 +194,7 @@ segment parameter: words and columns for text, skipping contexts for binary data
 rows above for records, and a least-squares pixel prediction for images. All arithmetic
 is integer, except for that pixel prediction.
 
-The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
+`table_bits` is 10 to 22. The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
 bytes per context, where `size` is 32768 times the number of segments a job sees at most:
 W plus the group size, rounded up.
 

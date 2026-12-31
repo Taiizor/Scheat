@@ -1,0 +1,173 @@
+<div align="center">
+
+# Scheat
+
+**Lossless compression that looks inside your files**
+
+[![CI](https://github.com/Taiizor/Scheat/actions/workflows/ci.yml/badge.svg)](https://github.com/Taiizor/Scheat/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Format: v1](https://img.shields.io/badge/format-v1-informational.svg)](docs/FORMAT.md)
+
+[Install](#install) · [Usage](#usage) · [Libraries](#libraries) · [Benchmarks](docs/BENCHMARKS.md) · [How it works](#how-it-works) · [Türkçe](README.tr.md)
+
+</div>
+
+Ordinary compressors give up on PDF, Word, Excel, PNG or JPEG files, because these are already
+compressed inside. Scheat takes them apart, models their real content, and puts them back together
+**bit for bit** when you decompress.
+
+@@SUMMARY@@
+
+- **Looks inside** ZIP and everything built on it (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF, PNG,
+  gzip, JPEG, GIF and base64, even when nested.
+- **Models for what the data really is:** text, tables, binary records, pictures, sound, executables.
+- **Levels 0 to 9**, from fast to very small.
+- **Four native implementations** in C, Rust, Go and C#. No dependencies, no bindings, and all of them
+  produce identical files.
+- **Safe:** every rebuilt stream is verified while compressing, every archive has checksums, the
+  decoder is fuzzed, and limits protect against decompression bombs.
+
+> [!NOTE]
+> Scheat is made for archives, backups and distribution, where size matters more than time. If you
+> need hundreds of megabytes per second, use [zstd](https://github.com/facebook/zstd) or
+> [lz4](https://github.com/lz4/lz4). [Where Scheat loses](docs/BENCHMARKS.md#where-scheat-loses) is
+> documented as carefully as where it wins.
+
+## Install
+
+**Command line tool:** download it from the [releases page](https://github.com/Taiizor/Scheat/releases),
+or build it (needs CMake and a C11 compiler):
+
+```sh
+git clone https://github.com/Taiizor/Scheat && cd Scheat
+cmake -S c -B build && cmake --build build --config Release --parallel
+sudo cmake --install build
+```
+
+**Libraries**
+
+| | |
+|---|---|
+| Rust | `cargo add scheat` |
+| Go | `go get github.com/Taiizor/Scheat/go` |
+| C# / .NET | `dotnet add package Scheat` |
+| C / C++ | `find_package(scheat)`, link `Scheat::scheat` |
+
+## Usage
+
+```sh
+scheat compress report.pdf              # -> report.pdf.scheat (level 5)
+scheat compress -9 photos/              # -> photos.scheat, a whole directory, smallest size
+scheat decompress photos.scheat         # extract
+scheat list photos.scheat               # what is inside?
+scheat test photos.scheat               # still intact?
+tar c src | scheat c -3 > src.scheat    # pipes work, too
+```
+
+Inputs are never deleted and nothing is overwritten without `--force`. See `scheat --help`.
+
+### Which level?
+
+@@LEVELS@@
+
+Decompression uses about as much memory as compression. The number of threads never changes the
+result.
+
+## Libraries
+
+<details open><summary><b>Rust</b></summary>
+
+```rust
+use scheat::{compress, decompress, Options};
+
+let packed = compress(&data, &Options::default().level(7))?;
+let original = decompress(&packed)?;
+```
+</details>
+
+<details><summary><b>Go</b></summary>
+
+```go
+import scheat "github.com/Taiizor/Scheat/go"
+
+packed, err := scheat.Compress(data, &scheat.Options{Level: 7})
+original, err := scheat.Decompress(packed, nil)
+```
+</details>
+
+<details><summary><b>C#</b></summary>
+
+```csharp
+using Scheat;
+
+byte[] packed = ScheatCodec.Compress(data, new ScheatOptions { Level = 7 });
+byte[] original = ScheatCodec.Decompress(packed);
+```
+</details>
+
+<details><summary><b>C</b></summary>
+
+```c
+#include <scheat.h>
+
+scheat_params params;
+scheat_params_init(&params, 7);
+uint8_t *packed;
+size_t packed_size;
+scheat_status s = scheat_compress_alloc(&packed, &packed_size, data, size, &params);
+if (s != SCHEAT_OK) fprintf(stderr, "%s\n", scheat_strerror(s));
+/* ... */
+scheat_free(packed);
+```
+</details>
+
+When you decompress data you do not trust, set the output and memory limits that every library
+offers.
+
+## How it works
+
+1. **Unpack.** Compressed streams inside the data are found and decoded. To restore them exactly,
+   Scheat predicts the decisions of the program that made them and stores only the differences,
+   often a few hundred bytes. A stream that cannot be rebuilt exactly is left alone.
+2. **Transform.** Call targets in executables become absolute; long repeats are removed.
+3. **Recognise.** Every 32 KB, Scheat decides what it is looking at: text, records, pixels, samples
+   or noise.
+4. **Predict and code.** Levels 1-5 use a dictionary coder in the tradition of LZMA. Levels 6-9 let many
+   small models vote on every single bit, in the tradition of PAQ. Pictures and sound are
+   predicted from their neighbourhood.
+
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the file format is specified in
+[docs/FORMAT.md](docs/FORMAT.md).
+
+## Is it reliable?
+
+Losing data would be the worst thing a compressor can do. What protects you:
+
+- A stream inside a file is only taken apart after it has been rebuilt and compared once.
+- Every frame carries a 64-bit checksum of the original data. `--verify` additionally decompresses
+  the result before you rely on it.
+- Four independent implementations must agree on every byte, on x86-64 and ARM64.
+- Address, undefined behaviour and thread sanitizers and fuzzers run on every change.
+
+Version 1.0 is nevertheless young. **Keep a second copy of anything you cannot replace**, as with any
+archive.
+
+## Contributing
+
+Bug reports and files that compress badly are especially welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Credits
+
+Scheat stands on ideas of others: context mixing from Matt Mahoney's
+[PAQ](http://mattmahoney.net/dc/), dictionary coding from Igor Pavlov's LZMA, recompression from precomp,
+preflate and packJPG, coefficient modelling from Dropbox's Lepton, and XXH64 by Yann Collet. No code was
+taken from these projects.
+
+The name comes from [Scheat](https://en.wikipedia.org/wiki/Beta_Pegasi) (β Pegasi), a red giant that
+changes its size.
+
+## License
+
+[MIT](LICENSE) © 2026 Taiizor

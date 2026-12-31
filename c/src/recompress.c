@@ -243,6 +243,7 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
         } else if (gif_w && c0 == 0x2c && i + 11 < n) { /* GIF image descriptor */
             const size_t w = le16(b + i + 5), lct = b[i + 9] & 128 ? (size_t)3 << ((b[i + 9] & 7) + 1) : 0, at = i + 10 + lct;
             GifParsed g;
+            memset(&g, 0, sizeof g);
             if (w && at < n && gif_parse(e, b + at, n - at, min_sz(max_out - total, (size_t)w * le16(b + i + 7) + 1), &g)) {
                 s.kind = K_GIF;
                 s.org = at;
@@ -291,7 +292,7 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
                         }
                     }
                 } else if (ad) { s.org = q - 2; s.orglen = P.used + 6; pdf_image(b, i, &s); }
-                else { s.kind = K_DEFLATE; s.org = q; s.orglen = P.used; found = P.n >= 512; }
+                else { s.kind = K_DEFLATE; s.wbits = 15; s.org = q; s.orglen = P.used; found = P.n >= 512; }
             }
         }
         sch_free(e, z);
@@ -497,7 +498,7 @@ static void code_plan(Env *e, Rc *c, Streams *st) {
         if (s->kind <= K_PNG) {
             s->preset = (u8)rc_tree(c, m->preset, 6, s->preset);
             if (!df_preset_ok(s->preset)) CORRUPT(e);
-            s->wbits = 15;
+            if (dec) s->wbits = 15;                 /* bare deflate streams always use the full window */
             if (s->kind != K_DEFLATE) {
                 s->wbits = (u8)(8 + rc_tree(c, m->wbits, 3, dec ? 0 : (s->cmf >> 4 < 1 ? 1 : s->cmf >> 4)));
                 s->cmf = (u8)rc_tree(c, m->hdr[0], 8, s->cmf);
@@ -516,6 +517,22 @@ static void code_plan(Env *e, Rc *c, Streams *st) {
         if (!dec) prev = s->org + s->orglen;
     }
     sch_free(e, m);
+}
+
+/* The last line of defence: undo the whole layer and compare. Whatever goes wrong
+ * in here, the caller's data must survive. */
+static int layer_is_exact(Env *e, int threads, const u8 *b, size_t n, const Buf *out, const Buf *side) {
+    Env *t = sch_env_child(e);
+    volatile int same = 0;
+    if (!setjmp(t->jb)) {
+        u8 *o = sch_alloc_raw(t, n + 1);
+        recompress_inverse(t, threads, out->b, out->n, side->b, side->n, o, n);
+        same = !memcmp(o, b, n);
+    }
+    const int err = t->err;
+    sch_env_child_free(e);
+    if (err == SCHEAT_ERROR_MEMORY) sch_fail(e, err);
+    return same;
 }
 
 int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h) {
@@ -582,6 +599,17 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
     sch_free(e, c);
     sch_free(e, J.bat);
     sch_free(e, st.s);
+    if (!layer_is_exact(e, threads, b, n, out, side)) {
+#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
+        abort(); /* data would be safe, but it is a bug: let the fuzzer report it */
+#endif
+        sch_free(e, out->b);
+        sch_free(e, side->b);
+        memset(out, 0, sizeof *out);
+        memset(side, 0, sizeof *side);
+        h->n = 0;
+        return 0;
+    }
     return 1;
 }
 

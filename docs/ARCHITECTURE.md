@@ -44,7 +44,9 @@ The command line tool exists once, in C (`c/cli`).
 
 **Never trust the prediction of how a file was made.** A compressed stream inside the
 data is only taken apart after it has been put back together from the recorded
-information and compared with the original. Everything unusual is simply left alone.
+information and compared with the original. Finally the encoder undoes the whole layer from
+its own output and compares again; if anything differs, the layer is not used. Everything
+unusual is simply left alone.
 
 **Parallelism without losing much.** Context mixing learns while it codes, so
 independent blocks would each start knowing nothing. The first part of the data is

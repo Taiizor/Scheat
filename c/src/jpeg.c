@@ -702,7 +702,8 @@ static void code_component(Jpeg *j, JM *m, int ci) {
 
             /* 4. DC: average brightness, from both edges */
             const i32 pa = y ? edge_predict(b, A, q, 0, 8) : 0, pl = x ? edge_predict(b, L, q, 0, 1) : 0;
-            const i32 pred = div_round(y && x ? ((i64)pa + pl) / 2 : (i64)pa + pl, q[0]);
+            i32 pred = div_round(y && x ? ((i64)pa + pl) / 2 : (i64)pa + pl, q[0]);
+            pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;   /* keeps the difference below 65536 */
             const u32 gap = y && x ? bucket(mag(div_round((i64)pa - pl, q[0]))) : 15;
             const u32 rA = y ? res[old + x] : 15, rL = x ? res[now + x - 1] : 15;
             ctx(m->h, 0, cc, 60, gap, 0);

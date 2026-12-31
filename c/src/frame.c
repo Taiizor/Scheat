@@ -14,6 +14,7 @@
 #define SIG_GROUP (1u << 20)
 #define MAX_GROUPS 256u
 #define MAX_LAYERS 8
+#define TAB_BITS_MAX 22
 enum { CODEC_LZ, CODEC_LITE, CODEC_FULL, CODEC_MAX };
 
 typedef struct { u8 codec, effort, tab_bits, recompress, signals, dedup; u32 group, max_groups; size_t frame; } Level;
@@ -377,7 +378,7 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
         p->codec = (int)(v >> 5);
         p->tab_bits = (int)(v & 31);
         const u64 w = rd_varint(&r);
-        if (p->codec > CODEC_MAX || p->tab_bits > 24 || (p->codec != CODEC_LZ && p->tab_bits < 10) || w > p->cnt[SEG_GEN] || (p->codec == CODEC_LZ && w)) CORRUPT(e);
+        if (p->codec > CODEC_MAX || p->tab_bits > TAB_BITS_MAX || (p->codec != CODEC_LZ && p->tab_bits < 10) || w > p->cnt[SEG_GEN] || (p->codec == CODEC_LZ && w)) CORRUPT(e);
         p->warm = (u32)w;
     }
     for (int k = 0; k < SEG_RAW; k++)
@@ -387,6 +388,10 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
             p->groups[k] = (u32)g;
         }
     const int first = make_jobs(e, p);
+    /* the header must not understate the memory: callers rely on it for their limit */
+    u64 largest = tn > content ? tn : content;
+    for (u64 i = 0; i < nl; i++) if (layer[i].org > largest) largest = layer[i].org;
+    if ((plan_memory(p, content, largest) + (1u << 20) - 1) >> 20 > h->memory) CORRUPT(e);
     for (int i = 0; i < p->njob; i++) {
         const u64 l = rd_varint(&r);
         if (l > n) CORRUPT(e);

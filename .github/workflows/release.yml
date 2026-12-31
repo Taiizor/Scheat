@@ -1,0 +1,97 @@
+# Runs when a tag like v1.2.3 is pushed. Builds and tests everything, then creates a
+# DRAFT release with binaries; nothing is public until a maintainer publishes it.
+# Packages are only uploaded to a registry if its secret or trusted publisher is set up.
+name: Release
+on:
+  push: { tags: ["v*.*.*"] }
+permissions: { contents: read }
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        run: |
+          python3 tools/version.py --check "${GITHUB_REF_NAME#v}"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: linux-x64 }
+          - { os: ubuntu-22.04-arm, target: linux-arm64 }
+          - { os: macos-latest, target: macos-universal, args: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0' }
+          - { os: windows-latest, target: windows-x64, args: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions: { contents: read, id-token: write, attestations: write }
+    env: { NAME: "scheat-${{ needs.check.outputs.version }}-${{ matrix.target }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S c -B build ${{ matrix.args }}
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure -R "api|vectors|damage|cli"
+      - run: cmake --install build --config Release --prefix "${{ env.NAME }}"
+      - shell: bash
+        run: |
+          cp LICENSE README.md CHANGELOG.md "$NAME/"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$NAME.zip" "$NAME"; else tar czf "$NAME.tar.gz" "$NAME"; fi
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event.repository.visibility == 'public'
+        with: { subject-path: "${{ env.NAME }}.*" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "binary-${{ matrix.target }}", path: "${{ env.NAME }}.*" }
+
+  packages:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go/go.mod, check-latest: true, cache: false }
+      - run: cd rust && cargo test --release && cargo package
+      - run: cd go && go test -timeout 30m ./...
+      - run: cd csharp && dotnet test -c Release && dotnet pack -c Release -o ../packages
+      - run: cp rust/target/package/*.crate packages/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: packages, path: packages/ }
+
+  release:
+    needs: [check, binaries, packages]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: files, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}", VERSION: "${{ needs.check.outputs.version }}" }
+        run: |
+          (cd files && sha256sum -- * > SHA256SUMS)
+          python3 tools/version.py --notes "$VERSION" > notes.md
+          gh release create "v$VERSION" files/* --draft --title "Scheat $VERSION" --notes-file notes.md
+          # the Go module lives in a subdirectory and needs its own tag
+          git tag "go/v$VERSION" && git push origin "go/v$VERSION"
+
+  publish:
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    environment: registries        # add required reviewers here to approve every upload by hand
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: packages, path: packages }
+      - env: { TOKEN: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::notice::CARGO_REGISTRY_TOKEN is not set, skipping crates.io"; exit 0; fi
+          cd rust && CARGO_REGISTRY_TOKEN="$TOKEN" cargo publish
+      - env: { TOKEN: "${{ secrets.NUGET_API_KEY }}" }
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::notice::NUGET_API_KEY is not set, skipping nuget.org"; exit 0; fi
+          dotnet nuget push "packages/*.nupkg" --api-key "$TOKEN" --source https://api.nuget.org/v3/index.json --skip-duplicate

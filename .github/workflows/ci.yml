@@ -1,0 +1,137 @@
+name: CI
+on:
+  push: { branches: [develop, main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # macOS and ARM runners are free for public repositories only. In a private repository
+  # they run when the workflow is started by hand.
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { c: "${{ steps.plan.outputs.c }}", os: "${{ steps.plan.outputs.os }}" }
+    steps:
+      - id: plan
+        env: { FULL: "${{ github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch' }}" }
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os
+          full = os.environ["FULL"] == "true"
+          c = [
+              dict(name="Linux x64 GCC", os="ubuntu-latest"),
+              dict(name="Linux x64 Clang", os="ubuntu-latest", args="-DCMAKE_C_COMPILER=clang"),
+              dict(name="Windows x64 MSVC", os="windows-latest"),
+              dict(name="sanitizers", os="ubuntu-latest", args="-DSCHEAT_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo"),
+              dict(name="thread sanitizer", os="ubuntu-latest", args="-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_FLAGS=-fsanitize=thread", tests="threads|limits|api"),
+              dict(name="shared library", os="ubuntu-latest", args="-DBUILD_SHARED_LIBS=ON", tests="api|vectors|cli"),
+          ]
+          systems = ["ubuntu-latest", "windows-latest"]
+          if full:
+              c += [dict(name="Linux ARM64", os="ubuntu-24.04-arm"), dict(name="macOS ARM64", os="macos-latest")]
+              systems += ["macos-latest", "ubuntu-24.04-arm"]
+          print("c=" + json.dumps(c))
+          print("os=" + json.dumps(systems))
+          EOF
+
+  c:
+    needs: plan
+    name: C (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix: { include: "${{ fromJSON(needs.plan.outputs.c) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S c -B build ${{ matrix.args }}
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure -j 2 -R "${{ matrix.tests || '.' }}"
+
+  warnings:
+    name: C (warnings are errors)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S c -B build -DCMAKE_C_FLAGS=-Werror && cmake --build build --parallel
+      - run: cmake -S c -B build-clang -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=-Werror && cmake --build build-clang --parallel
+      - run: shellcheck c/tests/cli_test.sh
+
+  rust:
+    needs: plan
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: "${{ fromJSON(needs.plan.outputs.os) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: rust } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: rust }
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --release
+
+  go:
+    needs: plan
+    name: Go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: "${{ fromJSON(needs.plan.outputs.os) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: go } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go/go.mod, check-latest: true, cache: false }
+      - if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -timeout 30m ./...
+
+  csharp:
+    needs: plan
+    name: C# (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: "${{ fromJSON(needs.plan.outputs.os) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: csharp } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build -c Release
+      - run: dotnet test -c Release --no-build
+      - run: dotnet pack -c Release --no-build -o ../packages
+
+  fuzz:
+    name: Fuzzing (short)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          cmake -S c -B build -DCMAKE_C_COMPILER=clang -DSCHEAT_BUILD_FUZZERS=ON -DSCHEAT_SANITIZE=ON \
+                -DSCHEAT_BUILD_TESTS=OFF -DSCHEAT_BUILD_CLI=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build --parallel
+      - run: tools/fuzz.sh build 300
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: fuzz-findings, path: findings/ }
+
+  ci:
+    name: All checks passed
+    if: always()
+    needs: [plan, c, warnings, rust, go, csharp, fuzz]
+    runs-on: ubuntu-latest
+    steps:
+      - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

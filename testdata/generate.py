@@ -162,3 +162,40 @@ save("program.exe", pe())
 # long repeats, far apart, with other data in between; several segments of every kind
 noise = R.randbytes(9000)
 save("mixed.bin", noise + text[:20000] + noise + mono[:40000] + jpg + R.randbytes(35000) + noise + text[5000:15000] + png + bytes(5000))
+
+# regression tests: inputs that once broke something
+def damaged_zlib(wbits):
+    """A zlib stream with a small window and a wrong checksum: only the bare deflate data can be used."""
+    c = zlib.compressobj(6, zlib.DEFLATED, wbits)
+    d = c.compress(text) + c.flush()
+    return b"stream" + d[:-1] + bytes([d[-1] ^ 1]) + b"end"
+save("odd_zlib.bin", damaged_zlib(9) + damaged_zlib(12))
+
+def extreme_jpeg():
+    """Valid, but nothing like a photograph: huge coefficients that defeat the prediction."""
+    lengths = [0, 0, 0, 16] + [0] * 12                      # sixteen 4-bit DC codes (one is unused: all ones)
+    dc = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    lengths[3] = 15
+    ac = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0xF0, 0x11, 0x1A, 0x21]
+    bits = []
+    put = lambda v, n: bits.extend((v >> (n - 1 - i)) & 1 for i in range(n))
+    def amp(v):
+        n = abs(v).bit_length()
+        return n, (v if v >= 0 else v + (1 << n) - 1)
+    pred = 0
+    for b in range(64):
+        want = R.choice([-1023, 1023, 0, 511])
+        n, v = amp(want - pred)
+        pred = want
+        put(dc.index(n), 4); put(v, n)
+        for _ in range(63):
+            n, v = amp(R.choice([-1023, 1023]))
+            put(ac.index(n), 4); put(v, n)
+    while len(bits) % 8:
+        bits.append(1)
+    data = bytes(int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)).replace(b"\xff", b"\xff\0")
+    seg = lambda m, d: b"\xff" + bytes([m]) + struct.pack(">H", len(d) + 2) + d
+    return (b"\xff\xd8" + seg(0xDB, b"\0" + bytes([1] + [255] * 63)) + seg(0xC0, struct.pack(">BHHBBBB", 8, 64, 64, 1, 1, 0x11, 0)) +
+            seg(0xC4, b"\x00" + bytes(lengths) + bytes(dc)) + seg(0xC4, b"\x10" + bytes(lengths) + bytes(ac)) +
+            seg(0xDA, bytes([1, 1, 0, 0, 63, 0])) + data + b"\xff\xd9")
+save("extreme.jpg", extreme_jpeg())

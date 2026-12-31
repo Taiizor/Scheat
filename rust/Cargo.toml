@@ -1,0 +1,30 @@
+[package]
+name = "scheat"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Taiizor"]
+license = "MIT"
+description = "Lossless compression that looks inside your files: PDF, ZIP/Office, PNG, JPEG, GIF, audio, tables and text"
+repository = "https://github.com/Taiizor/Scheat"
+documentation = "https://docs.rs/scheat"
+readme = "README.md"
+keywords = ["compression", "lossless", "recompression", "archive", "context-mixing"]
+categories = ["compression", "encoding"]
+include = ["/src/**", "/tests/**", "/examples/**", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# For the example and the tests; programs that use the crate have their own profile.
+# (Link-time optimisation brings nothing without dependencies.)
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+# The coder is far too slow without optimisation; overflow checks stay on.
+[profile.dev]
+opt-level = 3

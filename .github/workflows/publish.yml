@@ -1,0 +1,38 @@
+# Runs when a maintainer publishes a (draft) release. Uploads the packages of exactly that
+# release, and tags the Go module, for which the tag is the release.
+# A registry is skipped while its secret is missing.
+name: Publish packages
+on:
+  release: { types: [published] }
+permissions: { contents: read }
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.release.tag_name }}" }
+      - env: { TAG: "${{ github.event.release.tag_name }}" }
+        run: |
+          python3 tools/version.py --check "${TAG#v}"
+          git tag "go/$TAG" && git push origin "go/$TAG"
+
+  registries:
+    runs-on: ubuntu-latest
+    environment: registries        # add required reviewers here to approve every upload by hand
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.release.tag_name }}" }
+      - name: crates.io
+        env: { TOKEN: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::notice::CARGO_REGISTRY_TOKEN is not set, skipping crates.io"; exit 0; fi
+          cd rust && CARGO_REGISTRY_TOKEN="$TOKEN" cargo publish
+      - name: nuget.org
+        if: always()
+        env: { TOKEN: "${{ secrets.NUGET_API_KEY }}", GH_TOKEN: "${{ github.token }}", TAG: "${{ github.event.release.tag_name }}" }
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::notice::NUGET_API_KEY is not set, skipping nuget.org"; exit 0; fi
+          gh release download "$TAG" --pattern "*.nupkg" --pattern "*.snupkg" --dir packages
+          dotnet nuget push "packages/*.nupkg" --api-key "$TOKEN" --source https://api.nuget.org/v3/index.json --skip-duplicate

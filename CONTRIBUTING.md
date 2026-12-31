@@ -7,8 +7,8 @@ and code are all welcome.
 
 - **Bugs:** open an issue with the smallest file or command that shows the problem.
 - **Security problems:** please report them [privately](SECURITY.md).
-- **Larger changes:** open an issue or a discussion first, especially if the output of the
-  encoder or the file format would change.
+- **Larger changes:** open an issue first, especially if the output of the encoder or the
+  file format would change.
 
 ## Building and testing
 
@@ -59,7 +59,8 @@ you agree that your work is released under the [MIT license](LICENSE).
 
 ## Releases (maintainer)
 
-1. `python3 tools/version.py --set X.Y.Z`, move the *Unreleased* notes in `CHANGELOG.md`, commit.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow builds, tests and creates a **draft** release.
-3. Check the draft and publish it. Packages are uploaded if `CARGO_REGISTRY_TOKEN` and
+1. First release only: remove the note *not released yet* from both READMEs.
+2. `python3 tools/version.py --set X.Y.Z`, move the *Unreleased* notes in `CHANGELOG.md`, commit.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow builds, tests and creates a **draft** release.
+4. Check the draft and publish it. Packages are uploaded if `CARGO_REGISTRY_TOKEN` and
    `NUGET_API_KEY` are configured in the `registries` environment.

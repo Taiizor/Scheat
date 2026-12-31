@@ -42,6 +42,12 @@ On 86 public files (127 MB) that were never used during development, `scheat -9`
 
 ## Install
 
+> [!IMPORTANT]
+> Version 1.0.0 is not released yet. Until then there are no downloads and no packages on crates.io and
+> NuGet: build the tool as shown below, get the Go module as usual, and add the Rust crate or the .NET
+> project from a clone (`cargo add --path Scheat/rust`,
+> `dotnet add reference Scheat/csharp/src/Scheat/Scheat.csproj`).
+
 **Command line tool:** download it from the [releases page](https://github.com/Taiizor/Scheat/releases),
 or build it (needs CMake and a C11 compiler):
 

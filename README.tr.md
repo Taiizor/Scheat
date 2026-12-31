@@ -43,6 +43,12 @@ Geliştirme sırasında hiç kullanılmamış 86 açık dosyada (127 MB) `scheat
 
 ## Kurulum
 
+> [!IMPORTANT]
+> 1.0.0 henüz yayımlanmadı. O zamana kadar hazır indirme de crates.io ve NuGet paketi de yoktur: aracı
+> aşağıdaki gibi derleyin, Go modülünü her zamanki gibi alın, Rust ve .NET için depoyu klonlayıp
+> `cargo add --path Scheat/rust` ya da
+> `dotnet add reference Scheat/csharp/src/Scheat/Scheat.csproj` kullanın.
+
 **Komut satırı aracı:** [Sürümler sayfasından](https://github.com/Taiizor/Scheat/releases) indirin ya da
 derleyin (CMake ve bir C11 derleyicisi gerekir):
 

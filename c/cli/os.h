@@ -14,7 +14,8 @@ FILE *os_create_new(const char *path);                     /* fails if the file 
 int os_mkdir(const char *path);                            /* 1: exists now */
 int os_remove(const char *path);
 int os_replace(const char *from, const char *to);
-int os_set_meta(const char *path, unsigned mode, int64_t mtime, int is_dir);
+int os_close_with_meta(FILE *f, const char *path, unsigned mode, int64_t mtime); /* 0: writing failed */
+int os_set_dir_meta(const char *path, unsigned mode, int64_t mtime);
 int os_symlink(const char *target, const char *path);
 int os_readlink(const char *path, char *buf, size_t cap);  /* length, or -1 */
 /* Names in a directory, sorted; free with os_free_list */

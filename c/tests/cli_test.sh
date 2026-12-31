@@ -3,6 +3,7 @@
 # WINDOWS=1 skips what only exists on Unix (file modes, symbolic links)
 set -eu
 SCHEAT=$1
+EXTRA=$(cd "$(dirname "$0")/../../testdata/extra" && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 cd "$T"
@@ -54,5 +55,12 @@ refuses "$SCHEAT" d -q missing.scheat
 refuses "$SCHEAT" d -q --memory 1K -c in.scheat
 refuses "$SCHEAT" nonsense
 refuses "$SCHEAT" c --unknown x
+# names and links that point outside: skipped and reported, the rest is extracted
+mkdir -p cage/dst
+refuses "$SCHEAT" d -q -C cage/dst "$EXTRA/evil_paths.scheat"
+[ "$(cat cage/dst/good.txt cage/dst/last.txt | tr '\n' ' ')" = "good last " ] || fail "good files next to bad ones"
+[ "$(ls cage)" = dst ] || fail "wrote outside the destination"
+[ ! -e /tmp/scheat-outside2 ] && [ ! -L cage/dst/up ] && [ ! -L cage/dst/abs ] || fail "followed a hostile name or link"
+
 for f in *.part*; do [ ! -e "$f" ] || fail "temporary file left behind: $f"; done
 echo "command line: ok"

@@ -310,7 +310,7 @@ static int run_scan(Jpeg *j, const Scan *s, JR *r, JW *w) {
                     Comp *c = &j->c[s->ci[k]];
                     for (u32 v = 0; ok && v < (u32)c->v; v++)
                         for (u32 h = 0; ok && h < (u32)c->h; h++)
-                            ok = do_block(p, k, c->coef + ((size_t)(my * (u32)c->v + v) * c->bw + mx * (u32)c->h + h) * 64);
+                            ok = do_block(p, k, c->coef + ((size_t)(my * (u32)c->v + v) * c->bw + (size_t)mx * (u32)c->h + h) * 64);
                 }
             }
     }

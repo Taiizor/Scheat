@@ -101,10 +101,10 @@ int os_replace(const char *from, const char *to) {
     free(b);
     return ok;
 }
-int os_set_meta(const char *path, unsigned mode, int64_t mtime, int is_dir) {
+static int set_meta(const char *path, unsigned mode, int64_t mtime, int is_dir) {
     wchar_t *w = wide(path);
     if (!w) return 0;
-    HANDLE h = CreateFileW(w, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, is_dir ? FILE_FLAG_BACKUP_SEMANTICS : 0, NULL);
+    HANDLE h = CreateFileW(w, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | (is_dir ? FILE_FLAG_BACKUP_SEMANTICS : 0), NULL);
     int ok = 0;
     if (h != INVALID_HANDLE_VALUE) {
         const uint64_t t = (uint64_t)(mtime + 11644473600ll) * 10000000u;
@@ -116,6 +116,12 @@ int os_set_meta(const char *path, unsigned mode, int64_t mtime, int is_dir) {
     free(w);
     return ok;
 }
+int os_close_with_meta(FILE *f, const char *path, unsigned mode, int64_t mtime) {
+    if (fclose(f)) return 0;
+    set_meta(path, mode, mtime, 0);
+    return 1;
+}
+int os_set_dir_meta(const char *path, unsigned mode, int64_t mtime) { return set_meta(path, mode, mtime, 1); }
 int os_symlink(const char *target, const char *path) { (void)target; (void)path; return 0; }
 int os_readlink(const char *path, char *buf, size_t cap) { (void)path; (void)buf; (void)cap; return -1; }
 char **os_list(const char *path, size_t *n) {
@@ -191,11 +197,24 @@ int os_mkdir(const char *path) {
 }
 int os_remove(const char *path) { return !unlink(path); }
 int os_replace(const char *from, const char *to) { return !rename(from, to); }
-int os_set_meta(const char *path, unsigned mode, int64_t mtime, int is_dir) {
-    (void)is_dir;
+/* Through the open file, never by name: somebody else may have put a link in its place */
+static int set_meta(int fd, unsigned mode, int64_t mtime) {
     const struct timespec t[2] = { { 0, UTIME_OMIT }, { (time_t)mtime, 0 } };
-    const int a = chmod(path, (mode_t)(mode & 0777)), b = utimensat(AT_FDCWD, path, t, 0);
+    const int a = fchmod(fd, (mode_t)(mode & 0777)), b = futimens(fd, t);
     return !a && !b;
+}
+int os_close_with_meta(FILE *f, const char *path, unsigned mode, int64_t mtime) {
+    (void)path;
+    const int ok = !fflush(f);
+    set_meta(fileno(f), mode, mtime);
+    return !fclose(f) && ok;
+}
+int os_set_dir_meta(const char *path, unsigned mode, int64_t mtime) {
+    const int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    const int ok = set_meta(fd, mode, mtime);
+    close(fd);
+    return ok;
 }
 int os_symlink(const char *target, const char *path) { return !symlink(target, path); }
 int os_readlink(const char *path, char *buf, size_t cap) {

@@ -354,8 +354,7 @@ static int wanted(const TarReader *r, const char *name) {
 }
 static void close_file(TarReader *r) {
     if (!r->f) return;
-    if (fclose(r->f)) fatal(r, r->cur, "write error");
-    else if (r->cur) os_set_meta(r->cur, r->mode, r->cur_mtime, 0);
+    if (!os_close_with_meta(r->f, r->cur, r->mode, r->cur_mtime)) fatal(r, r->cur, "write error");
     r->f = NULL;
     free(r->cur);
     r->cur = NULL;
@@ -509,7 +508,7 @@ int tar_close(TarReader *r, uint64_t *files, uint64_t *bytes) {
     }
     for (size_t i = r->nlater; i-- > 0;) {
         Later *l = &r->later[i];
-        if (!l->link && !r->failed) os_set_meta(l->path, l->mode, l->mtime, 1);
+        if (!l->link && !r->failed) os_set_dir_meta(l->path, l->mode, l->mtime);
         free(l->path);
         free(l->target);
     }

@@ -73,8 +73,9 @@ void *sch_resize_detached(void *p, size_t used, size_t n);
 #define CORRUPT(e) sch_fail((e), SCHEAT_ERROR_CORRUPT)
 
 /* growable byte buffer */
-typedef struct { u8 *b; size_t n, cap; Env *e; } Buf;
+typedef struct { u8 *b; size_t n, cap, max; Env *e; } Buf;  /* max: more than that is an error; 0: no limit */
 void buf_need(Buf *b, size_t extra);
+void buf_spread(Buf *b, size_t from, size_t piece, size_t before, size_t after); /* gaps around every piece of b[from..] */
 static inline void buf_u8(Buf *b, unsigned v) { if (b->n == b->cap) buf_need(b, 1); b->b[b->n++] = (u8)v; }
 void buf_put(Buf *b, const void *p, size_t n);
 void buf_varint(Buf *b, u64 v);
@@ -112,6 +113,7 @@ u64 sch_xxh64(const u8 *b, size_t n, u64 seed);
 int sch_cpu_count(void);
 void sch_once(void (*fn)(void));                  /* fn runs exactly once per process */
 /* Runs fn(ctx, i) for i in [0, count) on up to `threads` threads. */
+size_t sch_add(size_t *shared, size_t v);       /* thread-safe *shared += v; returns the sum */
 void sch_parallel(int threads, int count, void (*fn)(void *ctx, int i), void *ctx);
 
 /* ---------- numeric tables (tables.c) ----------

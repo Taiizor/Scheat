@@ -232,6 +232,16 @@ static void test_damage(void) {
         free(b.b);
     }
     CHECK(!undetected, "%d damaged archives gave wrong data", undetected);
+    /* crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB */
+    Blob z = load("extra", "oversized.scheat");
+    for (int k = 1; k <= 4; k += 3) {
+        uint8_t *d;
+        size_t dn;
+        scheat_dparams dp = { k, 0, 0 };
+        const int e = scheat_decompress_alloc(&d, &dn, z.b, z.n, &dp);
+        CHECK(e == SCHEAT_ERROR_CORRUPT, "oversized stream: %s", scheat_strerror(e));
+    }
+    free(z.b);
     /* arbitrary garbage behind a valid start */
     uint8_t g[400];
     for (int r = 0; r < 3000; r++) {

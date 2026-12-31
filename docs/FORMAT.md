@@ -31,13 +31,21 @@ of input, depending on the level.
 | body | | see below |
 | content check | u64 | XXH64 (seed 0) of the content |
 
-*Memory* is an upper bound that decoders must enforce, so that callers can rely on it. In bytes it
-is the content size, plus the largest intermediate size (content, the input of any layer, or T),
-plus the larger of two numbers: the need of the general segments (their total size divided by the
-number of groups, and the size of one model, two if W > 0, as computed by `plan_memory` in
-`frame.c`), and the memory for the coefficients of the largest JPEG (128 bytes per block). A frame
-that needs more than its header says is damaged, and so is one that claims more than 65536 MiB.
-Stored frames say 0.
+*Memory* is an upper bound that decoders must enforce, so that callers can rely on it. In bytes,
+with one thread and without the compressed data itself, it is the content size plus the larger of
+
+1. T (if there are layers), plus the need of the general segments: their total size divided by the
+   number of groups, and the size of one model (two if W > 0), as computed by `plan_memory` in
+   `frame.c`;
+2. the most demanding layer, plus the *scratch* memory. A layer needs the size of its data (T for the
+   last one, otherwise the original size of the next layer) and the size of its result. The result
+   does not count for the first layer, whose result is the content, and for the branch filter, which
+   works in place. Scratch is the largest extra need of any embedded stream: 128 bytes per block for
+   a JPEG, the size of the filtered rows for a PNG.
+
+A frame that needs more than its header says is damaged, and so is one that claims more than
+65536 MiB. While rebuilding streams, decoders must stop as soon as the result exceeds the original
+size of the layer or the scratch memory exceeds what the header leaves for it. Stored frames say 0.
 
 Unknown versions and unknown flag bits must be refused. If the *stored* flag is set,
 the body is the content itself followed by the content check.

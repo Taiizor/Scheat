@@ -238,6 +238,7 @@ static int compress(char **in, int n) {
     return ok;
 }
 
+static uint64_t memory_limit(void) { return opt.memory ? opt.memory : os_total_memory(); } /* 0: unknown */
 /* ---------- decompression ---------- */
 enum { M_EXTRACT, M_TEST, M_LIST, M_INFO };
 /* Next frame of f. 1: ok, 0: error reported, -1: end of input */
@@ -253,8 +254,7 @@ static int next_frame(FILE *f, const char *name, uint8_t **buf, size_t *cap, sch
     }
     if (!have) return ferror(f) ? fail(name, "read error") : at ? -1 : fail(name, "empty file");
     if (s) return fail(name, at && s == SCHEAT_ERROR_FORMAT ? "unknown data after the end" : scheat_strerror(s));
-    uint64_t limit = opt.memory;
-    if (!limit) limit = os_total_memory();
+    const uint64_t limit = memory_limit();
     if (limit && info->memory > limit) {
         char a[32], b[32], m[160];
         human(a, sizeof a, info->memory);
@@ -317,7 +317,7 @@ static int unpack(const char *in, int mode, char **only, int nonly) {
         if (info.memory > memory) memory = info.memory;
         frames++;
         if (mode == M_INFO) continue;
-        scheat_dparams d = { opt.threads, info.content_size, 0 };
+        scheat_dparams d = { opt.threads, info.content_size, memory_limit() };
         uint8_t *o;
         size_t n;
         const int s = scheat_decompress_alloc(&o, &n, buf, (size_t)info.frame_size, &d);

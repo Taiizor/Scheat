@@ -87,7 +87,9 @@ int gif_parse(Env *e, const u8 *b, size_t n, size_t max_px, GifParsed *p) {
 
 /* Replays a greedy LZW encoder; only the moments of the clear codes are coded */
 void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, const GifParsed *p, Buf *out) {
-    BitW w = { { NULL, 0, 0, e }, 0, 0 };
+    BitW w = { { NULL, 0, 0, 0, e }, 0, 0 };
+    if (out) { w.out = *out; buf_u8(&w.out, (unsigned)bits); }
+    const size_t base = w.out.n;
     const u32 clear = 1u << bits, eoi = clear + 1;
     u32 next = eoi + 1, seen = eoi + 1, codes = 0;  /* next: encoder's table, seen: decoder's */
     size_t i = 0, ci = 0;
@@ -102,7 +104,7 @@ void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, cons
             size = bits + 1;
             fresh = 1;
             memset(m->hash, 0, sizeof m->hash);
-            if (w.out.n > n * 4 + 65536) CORRUPT(e);
+            if (w.out.n - base > n * 4 + 65536) CORRUPT(e);
         }
         if (i >= n) break;
         u32 code = px[i++];
@@ -126,14 +128,9 @@ void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, cons
     }
     bw_put(&w, eoi, size);
     bw_align(&w);
-    if (out) {
-        buf_u8(out, (unsigned)bits);
-        for (size_t a = 0; a < w.out.n; a += 255) {
-            const size_t l = min_sz(255, w.out.n - a);
-            buf_u8(out, (unsigned)l);
-            buf_put(out, w.out.b + a, l);
-        }
-        buf_u8(out, 0);
-    }
-    sch_free(e, w.out.b);
+    if (!out) { sch_free(e, w.out.b); return; }
+    buf_spread(&w.out, base, 255, 1, 0);            /* into sub-blocks: length, up to 255 bytes */
+    for (size_t a = base; a < w.out.n; a += 256) w.out.b[a] = (u8)(min_sz(w.out.n - a, 256) - 1);
+    buf_u8(&w.out, 0);
+    *out = w.out;
 }

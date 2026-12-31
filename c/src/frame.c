@@ -216,14 +216,21 @@ static void store_frame(const u8 *src, size_t n, int level, int flags, Buf *out)
     buf_put(out, src, n);
     buf_le64(out, sch_xxh64(src, n, 0));
 }
-/* coef: memory for the coefficients of the largest JPEG, needed when the models are gone */
-static u64 plan_memory(const Plan *p, u64 content, u64 largest, u64 coef) {
-    u64 m = 0;
+typedef struct { int id; size_t org, sn; const u8 *side; } Layer;
+/* Memory that a layer needs while it is undone: its data and, unless that is the content, its result */
+static u64 layer_memory(const Layer *l, int nl, int i, u64 tn) {
+    return (i + 1 < nl ? l[i + 1].org : tn) + (i && l[i].id != LAYER_BRANCH ? l[i].org : 0);
+}
+/* The memory figure of the header: content, plus the larger of the two stages of decoding (coding the
+ * segments; undoing the layers). scratch: extra memory for rebuilding the most demanding stream */
+static u64 plan_memory(const Plan *p, u64 content, const Layer *l, int nl, u64 scratch) {
+    u64 m = nl ? p->n : 0, stage = 0;
     if (p->groups[SEG_GEN]) {
         const u64 model = p->codec == CODEC_LZ ? lz_memory() : mix_memory(p->model_bytes, p->codec - CODEC_LITE, p->tab_bits);
-        m = p->bytes[SEG_GEN] / p->groups[SEG_GEN] + (p->warm ? 2 * model : model);
+        m += p->bytes[SEG_GEN] / p->groups[SEG_GEN] + (p->warm ? 2 * model : model);
     }
-    return content + largest + max_u64(m, coef);
+    for (int i = 0; i < nl; i++) stage = max_u64(stage, layer_memory(l, nl, i, p->n));
+    return content + max_u64(m, stage + scratch);
 }
 
 static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params *prm, int flags, Buf *out) {
@@ -232,35 +239,34 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     if (!prm->level || n < 16) { store_frame(src, n, prm->level, flags, out); return; }
 
     /* 1. transformations */
-    struct { u8 id; size_t org; Buf side; } layer[MAX_LAYERS];
+    Layer layer[MAX_LAYERS];
     int nl = 0;
     Hints hints = { NULL, 0, 0 };
     u8 *cur = (u8 *)(uintptr_t)src;             /* never written unless `owned` */
     size_t cn = n;
     int owned = 0;
-    u64 largest = n, coef = 0;
+    u64 scratch = 0;
     /* the decoder refuses anything larger */
     const u64 cap = min_u64(T_MAX, (u64)n * 64 + (64u << 20) + SEG);
-#define PUSH(ID) do { layer[nl].id = (ID); layer[nl].org = cn; layer[nl].side = side; nl++; } while (0)
+#define PUSH(ID) do { layer[nl].id = (ID); layer[nl].org = cn; layer[nl].side = side.b; layer[nl].sn = side.n; nl++; } while (0)
     if (L->recompress && !prm->no_recompress)
         for (int depth = 0; depth < 3 && cn < cap; depth++) {
-            Buf t = { NULL, 0, 0, e }, side = { NULL, 0, 0, e };
-            if (!recompress_forward(e, threads, cur, cn, (size_t)min_u64(1u << 30, cap - cn), &t, &side, &hints, &coef)) break;
+            Buf t = { NULL, 0, 0, 0, e }, side = { NULL, 0, 0, 0, e };
+            if (!recompress_forward(e, threads, cur, cn, (size_t)min_u64(1u << 30, cap - cn), &t, &side, &hints, &scratch)) break;
             PUSH(LAYER_RECOMPRESS);
             if (owned) sch_free(e, cur);
             cur = t.b;
             cn = t.n;
             owned = 1;
-            if (cn > largest) largest = cn;
         }
     if (L->signals) { media_scan(e, cur, cn, &hints); hints_sort(&hints); }
     {
-        Buf side = { NULL, 0, 0, e };
+        Buf side = { NULL, 0, 0, 0, e };
         u8 *t = branch_forward(e, cur, cn, owned, &side);
         if (t) { PUSH(LAYER_BRANCH); cur = t; owned = 1; }
     }
     if (L->dedup) {
-        Buf t = { NULL, 0, 0, e }, side = { NULL, 0, 0, e };
+        Buf t = { NULL, 0, 0, 0, e }, side = { NULL, 0, 0, 0, e };
         if (dedup_forward(e, cur, cn, &t, &side, &hints)) {
             PUSH(LAYER_DEDUP);
             if (owned) sch_free(e, cur);
@@ -303,9 +309,9 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     run_jobs(e, p, threads, make_jobs(e, p));
 
     /* 4. write it all down */
-    Buf b = { NULL, 0, 0, e };
+    Buf b = { NULL, 0, 0, 0, e };
     buf_varint(&b, (u64)nl);
-    for (int i = 0; i < nl; i++) { buf_u8(&b, layer[i].id); buf_varint(&b, layer[i].org); buf_varint(&b, layer[i].side.n); }
+    for (int i = 0; i < nl; i++) { buf_u8(&b, (unsigned)layer[i].id); buf_varint(&b, layer[i].org); buf_varint(&b, layer[i].sn); }
     buf_varint(&b, cn);
     for (size_t i = 0, k; i < p->nseg; i = k) { /* runs of segments: kind, count, parameter */
         k = i + 1;
@@ -320,14 +326,14 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     for (int k = 0; k < SEG_RAW; k++) if (p->cnt[k]) buf_varint(&b, p->groups[k]);
     for (int i = 0; i < p->njob; i++) buf_varint(&b, p->job[i].c.out.n);
     u64 total = b.n + p->bytes[SEG_RAW] + 8;
-    for (int i = 0; i < nl; i++) total += layer[i].side.n;
+    for (int i = 0; i < nl; i++) total += layer[i].sn;
     for (int i = 0; i < p->njob; i++) total += p->job[i].c.out.n;
     if (total >= (u64)n + 8) { store_frame(src, n, prm->level, flags, out); return; }
-    const Header h = { prm->level, flags, n, total, (plan_memory(p, n, largest, coef) + (1u << 20) - 1) >> 20, 0 };
+    const Header h = { prm->level, flags, n, total, (plan_memory(p, n, layer, nl, scratch) + (1u << 20) - 1) >> 20, 0 };
     buf_need(out, (size_t)total + SCHEAT_HEADER_MAX);
     put_header(out, &h);
     buf_put(out, b.b, b.n);
-    for (int i = 0; i < nl; i++) buf_put(out, layer[i].side.b, layer[i].side.n);
+    for (int i = 0; i < nl; i++) buf_put(out, layer[i].side, layer[i].sn);
     for (int i = 0; i < p->njob; i++) buf_put(out, p->job[i].c.out.b, p->job[i].c.out.n);
     for (size_t i = 0; i < p->cnt[SEG_RAW]; i++) buf_put(out, cur + (size_t)p->list[SEG_RAW][i] * SEG, seg_len(p, p->list[SEG_RAW][i]));
     buf_le64(out, sch_xxh64(src, n, 0));
@@ -342,11 +348,12 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
         if (content) memcpy(dst, b, content);
         return;
     }
-    struct { int id; size_t org, sn; const u8 *side; } layer[MAX_LAYERS];
-    const u64 nl = rd_varint(&r);
-    if (nl > MAX_LAYERS) CORRUPT(e);
+    Layer layer[MAX_LAYERS];
+    const u64 count = rd_varint(&r);
+    if (count > MAX_LAYERS) CORRUPT(e);
+    const int nl = (int)count;
     const u64 cap = (u64)content * 64 + (64u << 20) + SEG;
-    for (u64 i = 0; i < nl; i++) {
+    for (int i = 0; i < nl; i++) {
         layer[i].id = (int)rd_u8(&r);
         const u64 org = rd_varint(&r), sn = rd_varint(&r);
         if (layer[i].id < LAYER_RECOMPRESS || layer[i].id > LAYER_DEDUP) CORRUPT(e);
@@ -395,15 +402,13 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
         }
     const int first = make_jobs(e, p);
     /* the header must not understate the memory: callers rely on it for their limit */
-    u64 largest = tn > content ? tn : content;
-    for (u64 i = 0; i < nl; i++) if (layer[i].org > largest) largest = layer[i].org;
-    if ((plan_memory(p, content, largest, 0) + (1u << 20) - 1) >> 20 > h->memory) CORRUPT(e);
+    if ((plan_memory(p, content, layer, nl, 0) + (1u << 20) - 1) >> 20 > h->memory) CORRUPT(e);
     for (int i = 0; i < p->njob; i++) {
         const u64 l = rd_varint(&r);
         if (l > n) CORRUPT(e);
         p->job[i].in_n = (size_t)l;
     }
-    for (u64 i = 0; i < nl; i++) layer[i].side = rd_bytes(&r, layer[i].sn);
+    for (int i = 0; i < nl; i++) layer[i].side = rd_bytes(&r, layer[i].sn);
     for (int i = 0; i < p->njob; i++) p->job[i].in = rd_bytes(&r, p->job[i].in_n);
     u8 *t = nl ? sch_alloc_raw(e, p->n + 1) : dst;
     p->t = t;
@@ -415,7 +420,8 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
     run_jobs(e, p, threads, first);
 
     size_t cn = p->n;
-    for (u64 i = nl; i-- > 0;) {
+    for (int i = nl; i-- > 0;) {
+        const u64 scratch = (h->memory << 20) - content - layer_memory(layer, nl, i, tn); /* not negative: see above */
         const size_t org = layer[i].org;
         if (layer[i].id == LAYER_BRANCH) {
             if (org != cn) CORRUPT(e);
@@ -425,7 +431,7 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
         }
         u8 *o = i ? sch_alloc_raw(e, org + 1) : dst;
         if (layer[i].id == LAYER_DEDUP) dedup_inverse(e, t, cn, layer[i].side, layer[i].sn, o, org);
-        else recompress_inverse(e, threads, t, cn, layer[i].side, layer[i].sn, o, org, h->memory << 20);
+        else recompress_inverse(e, threads, t, cn, layer[i].side, layer[i].sn, o, org, scratch);
         sch_free(e, t);
         t = o;
         cn = org;
@@ -566,10 +572,17 @@ static int open_frame(u8 *dst, const u8 *body, const Header *h, int threads) {
     const int same = sch_xxh64(dst, (size_t)h->content, 0) == ((u64)le32(x) | (u64)le32(x + 4) << 32);
     return CHECKSUM_OK(same) ? SCHEAT_OK : SCHEAT_ERROR_CHECKSUM;
 }
-static int decompress_all(u8 *dst, const u8 *b, size_t n, int threads) { /* headers were checked by measure() */
+static int decompress_all(u8 *dst, const u8 *b, size_t n, const scheat_dparams *d) { /* headers were checked by measure() */
+    const int most = fix_threads(d ? d->threads : 0);
     for (size_t p = 0; p < n;) {
         Header h;
-        get_header(b + p, n - p, &h);
+        const int bad = get_header(b + p, n - p, &h);
+        if (bad) return bad;
+        int threads = most;
+        if (d && d->max_memory && h.memory) { /* every thread needs models of its own */
+            const u64 fit = d->max_memory / (h.memory << 20);
+            if (fit < (u64)threads) threads = (int)fit;
+        }
         const int err = open_frame(dst, b + p + h.size, &h, threads);
         if (err) return err;
         dst += h.content;
@@ -585,7 +598,7 @@ scheat_status scheat_decompress_alloc(uint8_t **out, size_t *out_len, const void
     sch_tables_init();
     u8 *o = sch_resize_detached(NULL, 0, (size_t)total + 1);
     if (!o) return SCHEAT_ERROR_MEMORY;
-    s = decompress_all(o, src, src_len, fix_threads(d ? d->threads : 0));
+    s = decompress_all(o, src, src_len, d);
     if (s) { sch_free_detached(o); return (scheat_status)s; }
     *out = o;
     *out_len = (size_t)total;
@@ -601,5 +614,5 @@ scheat_status scheat_decompress(void *dst, size_t *dst_len, const void *src, siz
     if (total > cap) return SCHEAT_ERROR_DST_SIZE;
     sch_tables_init();
     u8 none;
-    return (scheat_status)decompress_all(dst ? dst : &none, src, src_len, fix_threads(d ? d->threads : 0));
+    return (scheat_status)decompress_all(dst ? dst : &none, src, src_len, d);
 }

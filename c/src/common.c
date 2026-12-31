@@ -101,10 +101,19 @@ void *sch_grow(Env *e, void *p, size_t n) {
 /* ---------- buffers ---------- */
 void buf_need(Buf *b, size_t extra) {
     if (b->cap - b->n >= extra) return;
+    if (b->max && extra > b->max - b->n) CORRUPT(b->e);
     size_t c = b->cap ? b->cap * 2 : 256;
     if (c < b->n + extra) c = b->n + extra;
+    if (b->max && c > b->max) c = b->max;
     b->b = sch_grow(b->e, b->b, c);
     b->cap = c;
+}
+void buf_spread(Buf *b, size_t from, size_t piece, size_t before, size_t after) {
+    const size_t n = b->n - from, k = n / piece + (n % piece != 0), add = before + after;
+    if (k > SIZE_MAX / 2 / add) CORRUPT(b->e);
+    buf_need(b, k * add);
+    for (size_t i = k; i-- > 0;) memmove(b->b + from + i * (piece + add) + before, b->b + from + i * piece, min_sz(piece, n - i * piece));
+    b->n += k * add;
 }
 void buf_put(Buf *b, const void *p, size_t n) {
     if (!n) return;

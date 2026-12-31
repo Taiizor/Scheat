@@ -58,13 +58,13 @@ typedef struct {
 typedef struct {
     int threads;                   /* 0: one per CPU */
     uint64_t max_output;           /* refuse to produce more bytes than this; 0: no limit */
-    uint64_t max_memory;           /* refuse frames that need more memory; 0: no limit */
+    uint64_t max_memory;           /* refuse frames that need more memory and use fewer threads to stay near it; 0: no limit */
 } scheat_dparams;
 
 typedef struct {
     uint64_t content_size;         /* size of the original data */
     uint64_t frame_size;           /* size of the frame, header included */
-    uint64_t memory;               /* rough memory needed to decode with one thread */
+    uint64_t memory;               /* memory to decode with one thread, without the compressed data and a few MiB */
     int level;                     /* level it was written with (informative) */
     int flags;                     /* SCHEAT_FLAG_* */
 } scheat_info;

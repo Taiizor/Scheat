@@ -82,7 +82,7 @@ static int code_regions(const u8 *b, size_t n, size_t i, Code *out, int max, siz
 u8 *branch_forward(Env *e, u8 *b, size_t n, int owned, Buf *side) {
     size_t end = 0;
     u64 regions = 0;
-    Buf list = { NULL, 0, 0, side->e };
+    Buf list = { NULL, 0, 0, 0, side->e };
     for (size_t i = 0; i + 256 < n;) {
         Code c[96];
         size_t skip = 0;
@@ -151,7 +151,7 @@ int dedup_forward(Env *e, const u8 *b, size_t n, Buf *out, Buf *side, Hints *h) 
     for (u32 i = 1; i < DEDUP_BLOCK; i++) top *= mul;
     Edit *ed = NULL;
     size_t ne = 0, ecap = 0, done = 0, pos = 0;
-    Buf list = { NULL, 0, 0, side->e };
+    Buf list = { NULL, 0, 0, 0, side->e };
     size_t quiet = 0;                                       /* no lookups before this position */
     int fresh = 1;
     while (pos + DEDUP_BLOCK <= n) {

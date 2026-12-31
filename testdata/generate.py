@@ -200,6 +200,20 @@ def extreme_jpeg():
             seg(0xDA, bytes([1, 1, 0, 0, 63, 0])) + data + b"\xff\xd9")
 save("extreme.jpg", extreme_jpeg())
 
+# small files whose content needs several megabytes: the memory figure in the header must be right
+def memory_gz():
+    w, h = 1300, 900
+    ramp = bytes(y // 5 & 255 for y in range(h) for _ in range(w))
+    png = io.BytesIO()
+    Image.frombytes("L", (w, h), ramp).save(png, "PNG")
+    return gzip.compress(prose(20000) + bytes(1300000) + png.getvalue(), 9, mtime=0)
+save("memory.gz", memory_gz())
+def memory_jpeg():
+    im = io.BytesIO()
+    Image.linear_gradient("L").resize((1400, 1200)).save(im, "JPEG", quality=60)
+    return im.getvalue()
+save("memory.jpg", memory_jpeg())
+
 # not part of the vectors: expands enormously, twice. The encoder must stay within the decoder's limits.
 extra = OUT.parent / "extra"
 extra.mkdir(exist_ok=True)

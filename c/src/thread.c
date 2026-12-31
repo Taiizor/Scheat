@@ -7,6 +7,7 @@ typedef struct { void (*fn)(void *, int); void *ctx; int count, next; } Pool;
 #if defined(SCHEAT_NO_THREADS)
 int sch_cpu_count(void) { return 1; }
 void sch_once(void (*fn)(void)) { static int done; if (!done) { fn(); done = 1; } }
+size_t sch_add(size_t *shared, size_t v) { return *shared += v; }
 void sch_parallel(int threads, int count, void (*fn)(void *, int), void *ctx) {
     (void)threads;
     for (int i = 0; i < count; i++) fn(ctx, i);
@@ -25,6 +26,13 @@ static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK once_cb(PINIT_ONCE o, PVOID fn, PVOID *c) { (void)o; (void)c; (*(void (**)(void))fn)(); return TRUE; }
 void sch_once(void (*fn)(void)) { InitOnceExecuteOnce(&once, once_cb, &fn, NULL); }
 static int pool_take(Pool *p) { return (int)InterlockedIncrement((volatile LONG *)&p->next) - 1; }
+size_t sch_add(size_t *shared, size_t v) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&lock);
+    const size_t r = *shared += v;
+    ReleaseSRWLockExclusive(&lock);
+    return r;
+}
 static void pool_run(Pool *p) { for (int i; (i = pool_take(p)) < p->count;) p->fn(p->ctx, i); }
 static DWORD WINAPI worker(LPVOID v) { pool_run(v); return 0; }
 static int start(thread_t *t, Pool *p) { return (*t = CreateThread(NULL, 0, worker, p, 0, NULL)) != NULL; }
@@ -42,6 +50,13 @@ static int pool_take(Pool *p) {
     int i = p->next++;
     pthread_mutex_unlock(&pool_lock);
     return i;
+}
+size_t sch_add(size_t *shared, size_t v) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    const size_t r = *shared += v;
+    pthread_mutex_unlock(&lock);
+    return r;
 }
 static void pool_run(Pool *p) { for (int i; (i = pool_take(p)) < p->count;) p->fn(p->ctx, i); }
 static void *worker(void *v) { pool_run(v); return NULL; }

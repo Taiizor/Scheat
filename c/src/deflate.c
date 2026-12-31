@@ -476,7 +476,7 @@ void df_code(Df *d, DfModel *m, Rc *c, const u8 *raw, size_t n, int preset, int 
         /* Huffman codes: would zlib have built them like this? If not, keep the header bits. */
         u8 ll[288] = { 0 }, dl[32] = { 0 };
         if (type == 2) {
-            BitW h = { { NULL, 0, 0, e }, 0, 0 };
+            BitW h = { { NULL, 0, 0, 0, e }, 0, 0 };
             const int lm = zlib_tree(lf, 286, 15, ll), dm = zlib_tree(df, 30, 15, dl);
             size_t hl = zlib_header(&h, ll, lm, dl, dm);
             bw_align(&h);

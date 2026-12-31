@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "testdata"
 LEVELS = (0, 1, 2, 3, 4, 5, 6, 7, 9)
+SOME = {"memory.gz": (2, 7), "memory.jpg": (3,)}      # large content: only a few levels, to save time
 M = (1 << 64) - 1
 
 def xxh64(b):
@@ -49,7 +50,7 @@ def main():
     lines = ["# sample level size xxh64 compressed_size compressed_xxh64"]
     for f in sorted((ROOT / "samples").iterdir()):
         data = f.read_bytes()
-        for level in LEVELS:
+        for level in SOME.get(f.name, LEVELS):
             packed = subprocess.run([tool, "compress", f"-{level}", "-q", "--stdout", str(f)], check=True, capture_output=True).stdout
             lines.append(f"{f.name} {level} {len(data)} {xxh64(data):016x} {len(packed)} {xxh64(packed):016x}")
             if level in (3, 7):

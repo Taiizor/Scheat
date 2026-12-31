@@ -62,35 +62,41 @@ jobs:
 
   rust:
     needs: plan
-    name: Rust (${{ matrix.os }})
+    name: Rust ${{ matrix.version }} (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix: { os: "${{ fromJSON(needs.plan.outputs.os) }}" }
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        version: [stable]
+        include: [{ os: ubuntu-latest, version: "1.85" }] # the oldest: rust-version in Cargo.toml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { working-directory: rust } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: rustup toolchain install ${{ matrix.version }} --profile minimal --component clippy,rustfmt && rustup default ${{ matrix.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: rust }
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - if: matrix.version == 'stable'
+        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
 
   go:
     needs: plan
-    name: Go (${{ matrix.os }})
+    name: Go ${{ matrix.version }} (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix: { os: "${{ fromJSON(needs.plan.outputs.os) }}" }
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        version: [stable]
+        include: [{ os: ubuntu-latest, version: "1.25" }] # the oldest: go.mod
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { working-directory: go } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: { go-version-file: go/go.mod, check-latest: true, cache: false }
+        with: { go-version: "${{ matrix.version }}", check-latest: true, cache: false }
       - if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
@@ -108,9 +114,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with: { dotnet-version: 10.0.x }
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
+        env: { DOTNET_ROLL_FORWARD: Minor } # really use every version, never a newer one instead
       - run: dotnet pack -c Release --no-build -o ../packages
 
   fuzz:

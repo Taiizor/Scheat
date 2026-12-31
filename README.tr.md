@@ -56,9 +56,9 @@ sudo cmake --install build
 
 | | |
 |---|---|
-| Rust | `cargo add scheat` |
-| Go | `go get github.com/Taiizor/Scheat/go` |
-| C# / .NET | `dotnet add package Scheat` |
+| Rust 1.85+ | `cargo add scheat` |
+| Go 1.25+ | `go get github.com/Taiizor/Scheat/go` |
+| C#, .NET 8-11 | `dotnet add package Scheat` |
 | C / C++ | `find_package(scheat)`, `Scheat::scheat` ile bağlayın |
 
 Paket kayıt sitesinde henüz yoksa depoyu klonlayıp `cargo add --path Scheat/rust` ya da

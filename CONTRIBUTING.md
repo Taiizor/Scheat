@@ -19,7 +19,7 @@ and code are all welcome.
 | Go | `cd go && go build ./...` | `go test ./...` |
 | C# | `cd csharp && dotnet build -c Release` | `dotnet test -c Release` |
 
-`tools/check.sh` runs all of this the way CI does, sanitizers included. Useful extras:
+The C# part needs the .NET 11 SDK. `tools/check.sh` runs all of this the way CI does, sanitizers included. Useful extras:
 
 ```sh
 tools/check.sh windows fuzz                                                      # MinGW and Wine; fuzzing
@@ -56,6 +56,11 @@ files in `testdata/vectors` define the expected results.
 
 Keep them focused, describe the reason, add a test, and update `CHANGELOG.md`. By contributing
 you agree that your work is released under the [MIT license](LICENSE).
+
+## Labels
+
+Pull requests and bug reports get the labels of the parts they are about on their own. The labels are
+defined in `.github/labels.json`, the rules in `.github/labeler.yml`; a change on `develop` takes effect at once.
 
 ## Releases (maintainer)
 

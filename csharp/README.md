@@ -14,7 +14,7 @@ writes the same `.scheat` files as the C, Rust and Go implementations, byte for 
 dotnet add package Scheat
 ```
 
-Works with .NET 8 and later, on every platform, also with trimming and Native AOT.
+Built and tested for .NET 8, 9, 10 and 11, on every platform, also with trimming and Native AOT.
 
 ## Use
 

@@ -6,6 +6,10 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+### Added
+
+- The .NET package also contains builds for .NET 9 and .NET 11, and is tested on .NET 8, 9, 10 and 11.
+
 ## [1.0.0]
 
 First release. Format version 1.

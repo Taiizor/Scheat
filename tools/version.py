@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 V = r"(\d+\.\d+\.\d+)"
 PLACES = [("c/include/scheat.h", rf'SCHEAT_VERSION_STRING "{V}"'), ("c/CMakeLists.txt", rf"project\(scheat VERSION {V}"),
-          ("rust/Cargo.toml", rf'(?m)^version = "{V}"'), ("go/scheat.go", rf'Version = "{V}"'), ("csharp/src/Scheat/Scheat.csproj", rf"<Version>{V}</Version>")]
+          ("rust/Cargo.toml", rf'(?m)^version = "{V}"'), ("rust/Cargo.lock", rf'name = "scheat"\nversion = "{V}"'), ("go/scheat.go", rf'Version = "{V}"'), ("csharp/src/Scheat/Scheat.csproj", rf"<Version>{V}</Version>")]
 
 def found():
     for name, pattern in PLACES:

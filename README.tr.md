@@ -147,7 +147,7 @@ Ayrıntılar [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), dosya biçimi
   girdiyle karşılaştırılmaları, sıradan testlerin kaçırdığı hataları şimdiden ortaya çıkardı.
 - Bellek, tanımsız davranış ve iş parçacığı denetleyicileri ile rastgele girdi testleri, test paketinin parçasıdır.
 
-Yine de 1.0 genç bir sürümdür. Her arşivde olduğu gibi, **yerine koyamayacağınız şeylerin ikinci bir
+Yine de Scheat genç bir projedir. Her arşivde olduğu gibi, **yerine koyamayacağınız şeylerin ikinci bir
 kopyasını saklayın**.
 
 ## Katkı

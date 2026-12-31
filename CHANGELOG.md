@@ -6,6 +6,10 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+## [1.1.0]
+
+The output is the same as that of 1.0.0, byte for byte.
+
 ### Added
 
 - The .NET package also contains builds for .NET 9 and .NET 11, and is tested on .NET 8, 9, 10 and 11.
@@ -26,5 +30,6 @@ First release. Format version 1.
 - Native implementations in Rust, Go and C# that produce identical files.
 - Format specification, test vectors, fuzzers and a reproducible benchmark.
 
-[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Taiizor/Scheat/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Taiizor/Scheat/releases/tag/v1.0.0

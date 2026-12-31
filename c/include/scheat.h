@@ -11,9 +11,9 @@ extern "C" {
 #endif
 
 #define SCHEAT_VERSION_MAJOR 1
-#define SCHEAT_VERSION_MINOR 0
+#define SCHEAT_VERSION_MINOR 1
 #define SCHEAT_VERSION_PATCH 0
-#define SCHEAT_VERSION_STRING "1.0.0"
+#define SCHEAT_VERSION_STRING "1.1.0"
 
 #if defined(SCHEAT_SHARED) && defined(_WIN32)
 #ifdef SCHEAT_BUILD

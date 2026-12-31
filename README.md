@@ -177,7 +177,7 @@ Losing data would be the worst thing a compressor can do. What protects you:
   damaged and crafted inputs has already uncovered bugs that ordinary tests had missed.
 - Address, undefined behaviour and thread sanitizers and fuzzers are part of the test suite.
 
-Version 1.0 is nevertheless young. **Keep a second copy of anything you cannot replace**, as with any
+Scheat is nevertheless young. **Keep a second copy of anything you cannot replace**, as with any
 archive.
 
 ## Contributing

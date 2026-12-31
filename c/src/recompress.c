@@ -199,7 +199,7 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
     Df *d = df_new(e);
     DfParsed P;
     memset(&P, 0, sizeof P);
-    size_t total = 0, ihdr = 0, gif_w = 0;
+    size_t total = 0, ihdr = 0, gif_w = 0, b64_from = 0;
     i64 budget = (i64)n * 8 + (64 << 20);
     int gif_lace = 0;
     for (size_t i = 0; i + 8 < n && total < max_out && budget > 0;) {
@@ -266,11 +266,11 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
             q = i + 2;
             s.kind = K_ZLIB;
         }
-        if (!found && !q && b64val(c0) >= 0 && (!i || b64val(b[i - 1]) < 0)) {
+        if (!found && !q && i >= b64_from && b64val(c0) >= 0 && (!i || b64val(b[i - 1]) < 0)) {
             size_t k = i, seen = 0;
             while (k < n && k < i + 60 && b64val(b[k]) >= 0) k++;
             if (k == i + 60 && b64_find(e, b, n, i, &s, &s.raw, &seen)) { s.kind = K_BASE64; found = 1; }
-            else budget -= (i64)seen;
+            else if (seen) b64_from = i + seen; /* the following lines would fail in the same way */
             if (!found && !zlib_header_at(b + i)) { sch_free(e, z); i++; continue; }
         }
         const int tried = !found && q && q < fn;

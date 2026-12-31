@@ -259,6 +259,28 @@ static void test_limits(void) {
     dp.max_output = b.n;
     dp.max_memory = 1 << 20;
     CHECK(scheat_decompress_alloc(&d, &dn, c, cn, &dp) == SCHEAT_ERROR_LIMIT, "memory limit");
+    {   /* an absurd memory figure must not wrap around and slip through: rebuild the header with 2^44 MiB */
+        uint8_t h[64], *big = malloc(cn + 64);
+        size_t at = 6, k = 0;
+        while (c[at++] & 128) {}
+        while (c[at++] & 128) {}
+        memcpy(h, c, at);
+        k = at;
+        for (int i = 0; i < 6; i++) h[k++] = 0x80;
+        h[k++] = 0x04;
+        while (c[at++] & 128) {}
+        const uint64_t x = xxh64(h, k);
+        h[k++] = (uint8_t)x;
+        h[k++] = (uint8_t)(x >> 8);
+        at += 2;
+        if (big) {
+            memcpy(big, h, k);
+            memcpy(big + k, c + at, cn - at);
+            const int e = scheat_decompress_alloc(&d, &dn, big, k + cn - at, &dp);
+            CHECK(e == SCHEAT_ERROR_CORRUPT, "huge memory figure: %s", scheat_strerror(e));
+            free(big);
+        }
+    }
     dp.max_memory = (uint64_t)1 << 30;
     CHECK(scheat_decompress_alloc(&d, &dn, c, cn, &dp) == SCHEAT_OK, "within the limits");
     scheat_free(d);

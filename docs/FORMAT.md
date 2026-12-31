@@ -36,7 +36,8 @@ is the content size, plus the largest intermediate size (content, the input of a
 plus the larger of two numbers: the need of the general segments (their total size divided by the
 number of groups, and the size of one model, two if W > 0, as computed by `plan_memory` in
 `frame.c`), and the memory for the coefficients of the largest JPEG (128 bytes per block). A frame
-that needs more than its header says is damaged. Stored frames say 0.
+that needs more than its header says is damaged, and so is one that claims more than 65536 MiB.
+Stored frames say 0.
 
 Unknown versions and unknown flag bits must be refused. If the *stored* flag is set,
 the body is the content itself followed by the content check.

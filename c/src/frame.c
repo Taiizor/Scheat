@@ -15,6 +15,7 @@
 #define MAX_GROUPS 256u
 #define MAX_LAYERS 8
 #define TAB_BITS_MAX 22
+#define MEMORY_MAX 65536u                       /* MiB; far more than any valid frame needs */
 enum { CODEC_LZ, CODEC_LITE, CODEC_FULL, CODEC_MAX };
 
 static u64 min_u64(u64 a, u64 b) { return a < b ? a : b; }
@@ -199,7 +200,7 @@ static int get_header(const u8 *b, size_t n, Header *h) {
     const u64 x = sch_xxh64(b, p, 0);
     if (!CHECKSUM_OK(b[p] == (x & 255) && b[p + 1] == (x >> 8 & 255))) return SCHEAT_ERROR_CORRUPT;
     if (h->flags & ~(int)(F_ARCHIVE | F_STORED)) return SCHEAT_ERROR_VERSION; /* features we do not know */
-    if (h->level > 9 || v[0] > SCHEAT_FRAME_MAX) return SCHEAT_ERROR_CORRUPT;
+    if (h->level > 9 || v[0] > SCHEAT_FRAME_MAX || v[2] > MEMORY_MAX) return SCHEAT_ERROR_CORRUPT;
     h->content = v[0];
     h->body = v[1];
     h->memory = v[2];

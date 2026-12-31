@@ -35,7 +35,7 @@ PLACES = {
 }
 SILESIA = "dickens mozilla mr nci ooffice osdb reymont samba sao webster xml x-ray".split()
 
-# name: (compress, decompress, how to ask for the version). {i} input, {z} archive, {o} output
+# name: (compress, decompress, how to ask for the version). {i} input (when unpacking: only its name), {z} archive, {o} output
 PROGRAMS = {
     "gzip -9": ("gzip -9c {i} >{z}", "gzip -dc {z} >{o}", "gzip --version"),
     "lz4 -12": ("lz4 -12 -q -c {i} >{z}", "lz4 -dq -c {z} >{o}", "lz4 --version"),
@@ -49,7 +49,7 @@ PROGRAMS = {
     "7z PPMd ultra": ("7z a -t7z -m0=ppmd -mx=9 -mmt=1 -bso0 -bsp0 {z} {i}", "7z e -so -mmt=1 -bsp0 {z} >{o} 2>/dev/null", "7z"),
     "rar -m5": ("rar a -m5 -ma5 -md128m -mt1 -idq -ep {z} {i}", "rar p -inul -mt1 {z} >{o}", "rar"),
     "bzip3": ("bzip3 -b 64 -c {i} >{z}", "bzip3 -d -c {z} >{o}", "bzip3 --version 2>&1"),
-    "zpaq -m5": ("zpaq a {z} {i} -m5 -t1 >/dev/null 2>&1", "zpaq x {z} -to {o} -force -t1 >/dev/null 2>&1", "zpaq"),
+    "zpaq -m5": ("zpaq a {z} {i} -m5 -t1 >/dev/null 2>&1", "zpaq x {z} {i} -to {o} -force -t1 >/dev/null 2>&1", "zpaq"),
 }
 EXT = {"7z LZMA2 ultra": ".7z", "7z PPMd ultra": ".7z", "rar -m5": ".rar", "zpaq -m5": ".zpaq"}
 for _l in range(10):
@@ -140,7 +140,7 @@ def round_trip(program, path, repeat=1):
                 if os.path.exists(f):
                     os.unlink(f)
             a, am = run(c, i=path, z=z)
-            b, bm = run(d, z=z, o=o)
+            b, bm = run(d, i=path, z=z, o=o)
             best = [min(best[0], a), max(best[1], am), min(best[2], b), max(best[3], bm)]
         if not filecmp.cmp(path, o, shallow=False):
             raise RuntimeError(f"{program} did not restore {path}")

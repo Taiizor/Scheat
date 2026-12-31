@@ -1,5 +1,6 @@
 # Runs when a tag like v1.2.3 is pushed. Builds and tests everything, then creates a
-# DRAFT release with binaries; nothing is public until a maintainer publishes it.
+# DRAFT release with binaries, which stays hidden until a maintainer publishes it. Only the
+# tag of the Go module (go/v1.2.3) becomes visible at once: for Go, the tag is the release.
 # Packages are only uploaded to a registry if its secret or trusted publisher is set up.
 name: Release
 on:

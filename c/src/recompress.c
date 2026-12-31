@@ -127,14 +127,16 @@ static void b64_encode(const u8 *s, size_t n, size_t line, int crlf, u8 *o) {
         }
     }
 }
-/* Text at b[i] that is certainly base64: long, varied, regular lines. Decoded into *out. */
-static size_t b64_find(Env *e, const u8 *b, size_t n, size_t i, Stream *s, u8 **out) {
+/* Text at b[i] that is certainly base64: long, varied, regular lines. Decoded into *out.
+ * seen: characters looked at */
+static size_t b64_find(Env *e, const u8 *b, size_t n, size_t i, Stream *s, u8 **out, size_t *seen_n) {
     size_t p = i;
     u32 seen[8] = { 0 };
     int kinds = 0;
     while (p < n && b64val(b[p]) >= 0) p++;
     size_t line = p - i;
     int crlf = 0;
+    *seen_n = line;
     if (line < 60) return 0;
     for (size_t k = i; k < min_sz(p, i + 512); k++) { const u32 m = 1u << (b[k] & 31); kinds += !(seen[b[k] >> 5] & m); seen[b[k] >> 5] |= m; }
     if (line >= 256 || (p < n && b[p] == '=')) { if (line < 256) return 0; line = 0; }
@@ -144,12 +146,14 @@ static size_t b64_find(Env *e, const u8 *b, size_t n, size_t i, Stream *s, u8 **
         if (!crlf && !(p < n && b[p] == '\n')) return 0;
         while (p < n) { /* further lines */
             const size_t q = p + (crlf ? 2 : 1);
+            if (p >= i + 1024 && kinds < 40) return 0; /* `kinds` is final: lists of hashes and the like */
             if (crlf ? !(p + 1 < n && b[p] == '\r' && b[p + 1] == '\n') : b[p] != '\n') break;
             size_t r = q;
             while (r < n && r < q + line && b64val(b[r]) >= 0) r++;
             if (r == q) break;
             for (size_t k = q; k < r && p < i + 1024; k++) { const u32 m = 1u << (b[k] & 31); kinds += !(seen[b[k] >> 5] & m); seen[b[k] >> 5] |= m; }
             p = r;
+            *seen_n = p - i;
             if (r < q + line) break;
         }
     }
@@ -263,10 +267,11 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
             s.kind = K_ZLIB;
         }
         if (!found && !q && b64val(c0) >= 0 && (!i || b64val(b[i - 1]) < 0)) {
-            size_t k = i;
+            size_t k = i, seen = 0;
             while (k < n && k < i + 60 && b64val(b[k]) >= 0) k++;
-            if (k == i + 60 && b64_find(e, b, n, i, &s, &s.raw)) { s.kind = K_BASE64; found = 1; }
-            else if (!zlib_header_at(b + i)) { sch_free(e, z); i++; continue; }
+            if (k == i + 60 && b64_find(e, b, n, i, &s, &s.raw, &seen)) { s.kind = K_BASE64; found = 1; }
+            else budget -= (i64)seen;
+            if (!found && !zlib_header_at(b + i)) { sch_free(e, z); i++; continue; }
         }
         const int tried = !found && q && q < fn;
         const int valid = tried && df_parse(d, &P, from + q, fn - q, max_out - total);

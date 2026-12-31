@@ -69,7 +69,11 @@ static size_t pnm(Env *e, const u8 *b, size_t n, size_t i, Hints *h) { /* P5: gr
     size_t p = i + 2, v[3];
     for (int k = 0; k < 3; k++) {
         while (p < n && (b[p] == ' ' || b[p] == '\n' || b[p] == '\t' || b[p] == '\r')) p++;
-        if (p < n && b[p] == '#') { while (p < n && b[p] != '\n') p++; k--; continue; }
+        if (p < n && b[p] == '#') { /* comment */
+            while (p < n && b[p] != '\n') if (++p - i > 200) return 0;
+            k--;
+            continue;
+        }
         const size_t start = p;
         for (v[k] = 0; p < n && b[p] >= '0' && b[p] <= '9' && v[k] < 100000; p++) v[k] = v[k] * 10 + b[p] - '0';
         if (p == start || p - i > 200) return 0;
@@ -83,7 +87,8 @@ static size_t wav(Env *e, const u8 *b, size_t n, size_t i, Hints *h) {
     if (i + 44 > n || memcmp(b + i + 8, "WAVEfmt ", 8)) return 0;
     const u32 fl = le32(b + i + 16), tag = le16(b + i + 20), ch = le16(b + i + 22), bits = le16(b + i + 34);
     if (fl < 16 || fl > 64 || (tag != 1 && tag != 0xfffe) || ch < 1 || ch > 2 || (bits != 16 && bits != 24)) return 0;
-    for (size_t p = i + 20 + fl; p + 8 <= n;) {
+    size_t p = i + 20 + fl;
+    for (int k = 0; k < 64 && p + 8 <= n; k++) {
         const size_t l = le32(b + p + 4);
         if (!memcmp(b + p, "data", 4)) {
             const size_t a = p + 8, end = l > n - a ? n : a + l; /* streams with an unknown length say 0xffffffff */
@@ -95,7 +100,7 @@ static size_t wav(Env *e, const u8 *b, size_t n, size_t i, Hints *h) {
     }
     return 0;
 }
-static size_t tiff(Env *e, const u8 *b, size_t n, size_t i, Hints *h) {
+static size_t tiff(Env *e, const u8 *b, size_t n, size_t i, Hints *h, size_t *work) { /* work: strips we may still visit */
     const u8 *t = b + i;
     const size_t m = n - i;
     const int be = t[0] == 'M';
@@ -124,6 +129,8 @@ static size_t tiff(Env *e, const u8 *b, size_t n, size_t i, Hints *h) {
     const int is16 = sizes >> 31;
     if ((u64)so + 4 * (u64)ns > m || (u64)sc + (is16 ? 2 : 4) * (u64)ns > m) return 0;
     const size_t row = (size_t)w * spp * (bits / 8);
+    if (ns > *work) return 0;
+    *work -= ns;
     size_t a = U32(so), end = a;                            /* merge strips that follow each other */
     for (u32 k = 0; k < ns; k++) {
         const size_t o = U32(so + 4 * (size_t)k), l = is16 ? U16(sc + 2 * (size_t)k) : U32(sc + 4 * (size_t)k);
@@ -138,12 +145,13 @@ static size_t tiff(Env *e, const u8 *b, size_t n, size_t i, Hints *h) {
 }
 
 void media_scan(Env *e, const u8 *b, size_t n, Hints *h) {
+    size_t work = n / 4 + 65536;
     for (size_t i = 0; i + 64 < n;) {
         size_t l = 0;
         if (b[i] == 'B' && b[i + 1] == 'M') l = bmp(e, b, n, i, h);
         else if (b[i] == 'R' && !memcmp(b + i, "RIFF", 4)) l = wav(e, b, n, i, h);
         else if (b[i] == 'P' && (b[i + 1] == '5' || b[i + 1] == '6') && (b[i + 2] == '\n' || b[i + 2] == ' ')) l = pnm(e, b, n, i, h);
-        else if ((b[i] == 'I' && !memcmp(b + i, "II*\0", 4)) || (b[i] == 'M' && !memcmp(b + i, "MM\0*", 4))) l = tiff(e, b, n, i, h);
+        else if ((b[i] == 'I' && !memcmp(b + i, "II*\0", 4)) || (b[i] == 'M' && !memcmp(b + i, "MM\0*", 4))) l = tiff(e, b, n, i, h, &work);
         i += l ? l : 1;
     }
 }

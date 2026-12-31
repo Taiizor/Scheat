@@ -1,0 +1,26 @@
+name: Poor compression
+description: Another program compresses a file better, or a file type is not recognised
+labels: [compression]
+body:
+  - type: input
+    id: type
+    attributes:
+      label: File type and the program that wrote it
+      placeholder: XLSX, saved by LibreOffice 26.2
+    validations: { required: true }
+  - type: textarea
+    id: sizes
+    attributes:
+      label: Sizes
+      value: |
+        | | Bytes |
+        |---|---|
+        | original | |
+        | scheat -9 | |
+        | other program (which settings?) | |
+    validations: { required: true }
+  - type: textarea
+    id: file
+    attributes:
+      label: Example file
+      description: A file you are allowed to share makes it far more likely that this gets solved.

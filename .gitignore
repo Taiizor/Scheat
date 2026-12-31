@@ -1,0 +1,28 @@
+# builds
+build/
+out/
+*.o
+*.obj
+*.exe
+*.pdb
+/c/build*/
+# Rust
+/rust/target/
+# Go
+/go/scheat-conform
+# .NET
+bin/
+obj/
+*.nupkg
+*.snupkg
+TestResults/
+# benchmark corpus and scratch files
+/bench/corpus/
+__pycache__/
+*.pyc
+# editors
+.vs/
+.vscode/
+.idea/
+*.swp
+.DS_Store

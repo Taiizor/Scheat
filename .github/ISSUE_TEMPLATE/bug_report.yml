@@ -1,0 +1,40 @@
+name: Bug report
+description: Something crashes, fails or gives a wrong result
+labels: [bug]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Command line tool, C library, Rust, Go, C#, Documentation]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `scheat --version`, or the package version
+      placeholder: 1.0.0
+    validations: { required: true }
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and processor
+      placeholder: Windows 11 x64, macOS 26 ARM64, Ubuntu 26.04 x64
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The exact command or a few lines of code help a lot.
+    validations: { required: true }
+  - type: textarea
+    id: file
+    attributes:
+      label: Example file
+      description: If the problem depends on a file, attach the smallest one you can share (zipped).
+  - type: checkboxes
+    id: loss
+    attributes:
+      label: Data
+      options:
+        - label: Compressed data could not be restored correctly (these bugs come first)

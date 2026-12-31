@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Generates every file in testdata/samples from scratch.
+
+All content is synthetic, so the samples can be distributed freely with the
+project. The generated files are committed: re-running this script with other
+library versions may produce different (equally valid) files, which would also
+require new vectors (see tools/make_vectors.py). Needs Pillow.
+"""
+import base64, gzip, io, math, random, struct, zipfile, zlib
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+OUT = Path(__file__).parent / "samples"
+OUT.mkdir(exist_ok=True)
+R = random.Random(20260101)
+
+def save(name, data):
+    (OUT / name).write_bytes(data)
+    print(f"{name:20} {len(data):8}")
+    return data
+
+WORDS = """the of and a to in is you that it he was for on are as with his they be at one have this from
+or had by hot but some what there we can out other were all your when up use word how said an each she which do
+their time if will way about many then them would write like so these her long make thing see him two has look
+more day could go come did my sound no most number who over know water than call first people may down side been
+now find any new work part take get place made live where after back little only round man year came show every
+good me give our under name very through just form much great think say help low line before turn cause same mean
+differ move right boy old too does tell sentence set three want air well also play small end put home read hand
+port large spell add even land here must big high such follow act why ask men change went light kind off need
+house picture try us again animal point mother world near build self earth father""".split()
+TR = "bir ve bu da için çok ne gibi daha ama sonra kadar her şey zaman gün iyi yeni büyük küçük güzel ağaç göğüs ışık çocuk şehir öğretmen yağmur düğün kış yaz".split()
+
+def prose(n, words=WORDS):
+    out, weights = [], [1 / (i + 3) for i in range(len(words))]
+    size = 0
+    while size < n:
+        s = " ".join(R.choices(words, weights, k=R.randint(5, 16)))
+        s = s[0].upper() + s[1:] + R.choice([". ", ". ", "? ", ".\n", ",\n"])
+        out.append(s)
+        size += len(s.encode())
+    return "".join(out).encode()[:n]
+
+def photo(w, h):
+    """Smooth shapes, gradients and a little noise: behaves like a photograph."""
+    im = Image.new("RGB", (w, h))
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            v = 120 + 60 * math.sin(x / 17) * math.cos(y / 23) + 40 * math.sin((x + 2 * y) / 41)
+            d = ((x - w * 0.6) ** 2 + (y - h * 0.4) ** 2) ** 0.5
+            b = 90 if d < h * 0.25 else 0
+            n = R.gauss(0, 3)
+            px[x, y] = tuple(max(0, min(255, int(c + n))) for c in (v + b, v * 0.8 + 30, 200 - v * 0.6 + b / 2))
+    return im
+
+def img(im, fmt, **k):
+    b = io.BytesIO()
+    im.save(b, fmt, **k)
+    return b.getvalue()
+
+save("empty.bin", b"")
+save("one.bin", b"S")
+save("tiny.txt", b"hello hello hello, hello!\n")
+text = save("english.txt", prose(60000))
+save("turkish.txt", prose(30000, TR))
+save("random.bin", R.randbytes(40000))
+save("zeros.bin", bytes(70000))
+
+rows = ["id,date,city,amount,status"]
+for i in range(1400):
+    rows.append(f"{10000 + i},2026-{i % 12 + 1:02}-{i % 28 + 1:02},{R.choice(['Ankara', 'Berlin', 'Tokyo', 'Lima', 'Oslo'])},{R.uniform(1, 999):.2f},{R.choice(['open', 'paid', 'late'])}")
+save("table.csv", "\n".join(rows).encode())
+save("records.bin", b"".join(struct.pack("<IhhfB3s", i * 3, int(900 * math.sin(i / 9)), R.randint(-5, 5), i * 0.25, i % 7, b"\0\1\0") for i in range(3000)))
+
+t = [int(9000 * math.sin(i * 0.031) + 5000 * math.sin(i * 0.107 + 1) + R.gauss(0, 60)) for i in range(24000)]
+mono = struct.pack(f"<{len(t)}h", *t)
+def wav(data, ch, bits, rate=44100):
+    al = ch * bits // 8
+    return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, ch, rate, rate * al, al, bits) + b"data" + struct.pack("<I", len(data)) + data
+save("mono16.wav", wav(mono, 1, 16))
+save("stereo16.wav", wav(b"".join(struct.pack("<hh", a, int(a * 0.7 + R.gauss(0, 40))) for a in t[:16000]), 2, 16))
+save("stereo24.wav", wav(b"".join(struct.pack("<i", a * 200 + R.randint(-300, 300))[:3] + struct.pack("<i", a * 150 + R.randint(-300, 300))[:3] for a in t[:12000]), 2, 24))
+scan = bytearray()
+for y in range(150):
+    for x in range(200):
+        scan += struct.pack("<H", int(2000 + 900 * math.sin(x / 15) * math.cos(y / 11) + R.gauss(0, 6)))
+save("image16.raw", bytes(scan))
+
+P = photo(160, 120)
+save("photo.bmp", img(P, "BMP"))
+png = save("photo.png", img(P, "PNG"))
+save("photo_rgba.png", img(P.convert("RGBA"), "PNG", compress_level=9))
+save("photo.ppm", img(P.crop((0, 0, 100, 80)), "PPM"))
+save("photo.tif", img(P.crop((0, 0, 100, 80)), "TIFF"))
+big = photo(320, 240)
+jpg = save("photo.jpg", img(big, "JPEG", quality=88))
+save("photo_prog.jpg", img(big, "JPEG", quality=75, progressive=True))
+save("photo_gray.jpg", img(big.convert("L"), "JPEG", quality=92, restart_marker_blocks=7))
+save("photo_444.jpg", img(P, "JPEG", quality=95, subsampling=0, optimize=True))
+
+chart = Image.new("P", (240, 160), 0)
+chart.putpalette([255, 255, 255, 30, 60, 160, 200, 40, 40, 40, 160, 70, 0, 0, 0] + [0] * 753)
+d = ImageDraw.Draw(chart)
+for i in range(12):
+    d.rectangle((12 + i * 18, 150 - R.randint(20, 130), 24 + i * 18, 150), fill=i % 3 + 1)
+d.line((5, 150, 235, 150), fill=4)
+gif = save("chart.gif", img(chart, "GIF"))
+save("chart.png", img(chart, "PNG", optimize=True))
+
+xml = "<?xml version='1.0'?>\n<sheet>" + "".join(f'<row r="{i}"><c r="A{i}" t="n"><v>{R.randint(1, 9999)}</v></c><c r="B{i}" t="s"><v>{i % 40}</v></c></row>' for i in range(700)) + "</sheet>"
+z = io.BytesIO()
+with zipfile.ZipFile(z, "w") as f:
+    for name, data, method, level in (("xl/sheet1.xml", xml.encode(), zipfile.ZIP_DEFLATED, 6), ("docs/readme.txt", text[:9000], zipfile.ZIP_DEFLATED, 1),
+                                      ("media/photo.jpg", jpg, zipfile.ZIP_STORED, None), ("media/again.png", png, zipfile.ZIP_DEFLATED, 9)):
+        i = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+        i.compress_type = method
+        f.writestr(i, data, compresslevel=level)
+save("office.zip", z.getvalue())
+save("text.txt.gz", gzip.compress(text[:30000], 6, mtime=0))
+
+def pdf():
+    objs, out = [], io.BytesIO()
+    page = "BT /F1 11 Tf 50 780 Td 14 TL\n" + "".join(f"({l[:80]}) Tj T*\n" for l in text[:7000].decode().replace("(", "").replace(")", "").split("\n")) + "ET\n"
+    page += "".join(f"{R.randint(50, 500)} {R.randint(50, 700)} m {R.randint(50, 500)} {R.randint(50, 700)} l S\n" for _ in range(300))
+    raw = P.tobytes()
+    def stream(d, head):
+        c = zlib.compress(d, 6)
+        return b"<< " + head + b" /Filter /FlateDecode /Length " + str(len(c)).encode() + b" >>\nstream\n" + c + b"\nendstream"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << /I 5 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+            stream(page.encode(), b""), stream(raw, b"/Type /XObject /Subtype /Image /Width 160 /Height 120 /ColorSpace /DeviceRGB /BitsPerComponent 8")]
+    out.write(b"%PDF-1.5\n")
+    pos = []
+    for i, o in enumerate(objs):
+        pos.append(out.tell())
+        out.write(f"{i + 1} 0 obj\n".encode() + o + b"\nendobj\n")
+    x = out.tell()
+    out.write(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{p:010} 00000 n \n".encode() for p in pos))
+    out.write(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n".encode())
+    return out.getvalue()
+save("document.pdf", pdf())
+
+b64 = base64.b64encode(jpg[:15000]).decode()
+mail = "From: a@example.com\r\nTo: b@example.com\r\nSubject: photo\r\nMIME-Version: 1.0\r\nContent-Transfer-Encoding: base64\r\n\r\n" + "\r\n".join(b64[i:i + 76] for i in range(0, len(b64), 76)) + "\r\n--end--\r\n"
+save("mail.eml", mail.encode())
+save("page.html", (f"<html><body><p>{text[:3000].decode()}</p><img src=\"data:image/gif;base64,{base64.b64encode(gif).decode()}\"></body></html>").encode())
+
+def pe():
+    """A minimal PE image whose code section is full of calls to a few functions."""
+    code = bytearray()
+    targets = [R.randrange(0, 40000) for _ in range(40)]
+    while len(code) < 40000:
+        code += R.choice([b"\x55\x48\x89\xe5", b"\x48\x8b\x45\xf8", b"\x89\xc7", b"\x83\xec\x10", b"\xc3\x90\x90", b"\x48\x8d\x3d" + struct.pack("<i", R.randint(100, 9000))])
+        code += b"\xe8" + struct.pack("<i", R.choice(targets) - (len(code) + 5))
+    code = bytes(code[:40000 // 512 * 512])
+    dos = b"MZ" + bytes(58) + struct.pack("<I", 64)
+    head = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0x22) + bytes(240)
+    sec = b".text\0\0\0" + struct.pack("<IIIIIIHHI", len(code), 4096, len(code), 512, 0, 0, 0, 0, 0x60000020)
+    return (dos + head + sec).ljust(512, b"\0") + code + text[:5000]
+save("program.exe", pe())
+
+# long repeats, far apart, with other data in between; several segments of every kind
+noise = R.randbytes(9000)
+save("mixed.bin", noise + text[:20000] + noise + mono[:40000] + jpg + R.randbytes(35000) + noise + text[5000:15000] + png + bytes(5000))

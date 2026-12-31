@@ -1,0 +1,290 @@
+/* Body of the coding loop. Included by mix.c once per context set (MIX_FULL: 0, 1, 2)
+ * and instruction set; the instruction set never changes the result. */
+#if MIX_FULL == 2
+#define LANES 32                /* 14 + 14 contexts, order 0, match, bias */
+#define LANE1(i) (i)
+#define LANE2(i) ((i) + 14)
+#define LANE_O0 28
+#elif MIX_FULL
+#define LANES 24                /* mixer inputs: 10 + 10 contexts, order 0, match, bias */
+#define LANE1(i) ((i) < 8 ? (i) : (i) + 12)
+#define LANE2(i) ((i) < 8 ? (i) + 8 : (i) + 14)
+#define LANE_O0 16
+#else
+#define LANES 16                /* 6 + 6 contexts, order 0, match, bias */
+#define LANE1(i) (i)
+#define LANE2(i) ((i) + 6)
+#define LANE_O0 12
+#endif
+MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
+    const u32 mask = m->tab_mask, row = par & 16383;
+    const size_t bpp = PIX_BPP[par >> 14];
+    const int mode = bpp ? 3 : par < 2 ? (int)par : 2;
+    enum { full = MIX_FULL };
+    const int na = full == 2 ? 14 : !full ? 6 : mode ? 10 : 9;      /* active contexts */
+    const int nord = full ? (mode || full == 2 ? 6 : 5) : mode == 0 ? 4 : mode == 1 ? 4 : mode == 2 ? 2 : 6; /* plain orders come first */
+    u16 (*ind)[256][4] = m->ind[mode];
+    size_t off[24];
+    const int noff = bpp ? pix_offsets(off, row, bpp) : 0;
+    const size_t lim = a;                                   /* pixels: start of the image */
+    u64 c8 = last8(s, a);
+    u32 word = m->word, prev = m->prev, prev2 = m->prev2;
+    size_t line = m->line, line2 = m->line2, mptr = m->mptr;
+    int mlen = m->mlen;
+    double pd = 0;
+    i32 pd32 = 0, slope = 0;
+    Rls *ir = NULL;
+
+    for (size_t pos = a; pos < end; pos++) {
+        /* ---- contexts for this byte ---- */
+        const u32 c4 = (u32)c8, c1 = c4 & 255;
+        const u32 mh = (u32)((c8 & 0xffffffffffffull) * 0x9E3779B97F4A7C15ull >> m->mm_shift);
+        PREFETCH(&m->mm[mh]);
+        u32 h[MIX_CTX], col = 0;
+#define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n))) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
+        if (mode == 0) {
+            const u32 wh = word * 0x2F0B4C47u;
+            size_t lc = pos - line, u = line2 + lc;         /* same column, previous line */
+            const u32 up = u < line && lc < 4096 ? s[u] : 0;
+            const u32 up1 = u + 1 < line && lc < 4096 ? s[u + 1] : 0;
+            (void)up1;
+            if (lc > 255) lc = 255;
+            const u32 table = (up << 8 | c1) * 0x5BD1E995u + (u32)lc * 0x2C9277B5u + 9;
+            if (full == 2) {
+                for (int i = 0; i < 6; i++) h[i] = ORDER(i + 1);
+                h[6] = wh + c1 * 0x3D4D51CBu + 77;
+                h[7] = wh ^ (prev * 0x5BD1E995u + 991);
+                h[8] = wh ^ (prev2 * 0x6F4F2A35u + 1777);
+                h[9] = table;
+                h[10] = ORDER(8);
+                h[11] = (wh ^ (prev * 0x5BD1E995u + 313)) + prev2 * 0x2C9277B5u;
+                h[12] = (c4 & 0xffff00) * 0x2F0B4C47u + 1;
+                h[13] = (up << 16 | up1 << 8 | c1) * 0x3D4D51CBu + (c4 >> 8 & 255) * 0x5BD1E995u + 21;
+            } else if (full) {
+                h[0] = ORDER(1); h[1] = ORDER(2); h[2] = ORDER(3); h[3] = ORDER(4); h[4] = ORDER(6);
+                h[5] = wh ^ (prev2 * 0x6F4F2A35u + 1777);
+                h[6] = wh + c1 * 0x3D4D51CBu + 77;
+                h[7] = wh ^ (prev * 0x5BD1E995u + 991);
+                h[8] = table;
+            } else {
+                h[0] = ORDER(2); h[1] = ORDER(3); h[2] = ORDER(4); h[3] = ORDER(6);
+                h[4] = wh ^ (prev * 0x5BD1E995u + 991);
+                h[5] = table;
+            }
+        } else if (mode == 1) {
+            const u32 x0 = (c4 & 0xffff00) * 0x2F0B4C47u + 1, x2 = (c4 & 0xf0f0f0f0) * 0x5BD1E995u + 3;
+            if (full) {
+                for (int i = 0; i < 6; i++) h[i] = ORDER(i + 1);
+                h[6] = x0;
+                h[7] = (c4 & 0xff00ff00) * 0x3D4D51CBu + 2;
+                h[8] = x2;
+                h[9] = (c4 >> 16) * 0x2C9277B5u + 4;
+                if (full == 2) {
+                    h[10] = ORDER(8);
+                    h[11] = (c4 & 0xffffff00) * 0x6F4F2A35u + 5;
+                    h[12] = (u32)(pos & 3) * 0x3D4D51CBu + c1 * 0x2F0B4C47u + (c4 >> 24) * 0x5BD1E995u + 6;
+                    h[13] = (u32)((c8 & 0x00ff00ff00ff00ffull) * 0x9E3779B97F4A7C15ull >> 32) + 7;
+                }
+            } else {
+                for (int i = 0; i < 4; i++) h[i] = ORDER(i + 1);
+                h[4] = x0;
+                h[5] = x2;
+            }
+        } else if (mode == 2) {
+            const u32 up = pos >= row ? s[pos - row] : 0, up2 = pos >= 2 * (size_t)row ? s[pos - 2 * (size_t)row] : 0;
+            col = (u32)(pos % row);
+            const int k = full ? 6 : 2;
+            if (full) for (int i = 0; i < 6; i++) h[i] = ORDER(i + 1);
+            else { h[0] = ORDER(2); h[1] = ORDER(3); }
+            h[k] = (up << 8 | c1) * 0x2F0B4C47u + 5;
+            h[k + 1] = (up << 8 | up2) * 0x3D4D51CBu + 6;
+            h[k + 2] = (col << 8 | c1) * 0x5BD1E995u + 7;
+            h[k + 3] = (col << 8 | up) * 0x2C9277B5u + 8;
+            if (full == 2) {
+                const u32 upl = pos > row ? s[pos - row - 1] : 0, upr = row > 1 && pos >= row ? s[pos - row + 1] : 0;
+                h[10] = (up << 16 | upl << 8 | c1) * 0x6F4F2A35u + 12;
+                h[11] = (col << 16 | up << 8 | up2) * 0x9E3779B1u + 13;
+                h[12] = (up << 16 | upr << 8 | c1) * 0x2545F491u + 14;
+                h[13] = (col << 8 | (c4 >> 8 & 255)) * 0x85EBCA6Bu + 15;
+            }
+        } else {
+            const u32 ch = (u32)(pos % bpp);
+            ir = &m->ir[ch];
+            pd = pix_predict(ir, s, pos, lim, off, noff);
+            pd32 = (i32)(pd * 32 + 0.5);
+#define PX(o) (pos >= lim + (o) ? (u32)s[pos - (o)] : 0u)
+            const u32 w = PX(bpp), n = PX(row), nw = PX(row + bpp), ne = PX(row - bpp), p1 = PX(1), p2 = PX(2), pr = (u32)(pd + 0.5);
+#undef PX
+            i32 gr = (i32)(w + n) - (i32)nw;
+            gr = gr < 0 ? 0 : gr > 255 ? 255 : gr;
+            const int ea = pos >= lim + row + bpp ? pix_energy(m->ierr, pos, row, bpp) : 64;
+            slope = 13107200 / (8 * ea + 30);
+            const u32 eq = ea < 4 ? 0 : ea < 10 ? 1 : ea < 20 ? 2 : ea < 36 ? 3 : ea < 60 ? 4 : ea < 100 ? 5 : ea < 180 ? 6 : 7;
+            u32 e1 = (u32)m->ierr[(pos - 1) & (PIX_ERR - 1)] >> 2;
+            if (e1 > 31) e1 = 31;
+            const u32 v1 = pr << 3 | eq, v3 = w << 16 | n << 8 | nw, v5 = p1 << 16 | p2 << 8 | n, v6 = pr << 8 | e1 << 3 | eq >> 1, v7 = (u32)gr << 3 | eq, v8 = n << 8 | ne;
+            if (full) {
+                h[0] = pr; h[1] = v1; h[2] = w << 8 | n; h[3] = v3; h[4] = (w << 24 | n << 16 | nw << 8 | ne) * 0x2F0B4C47u;
+                h[5] = v5; h[6] = v6; h[7] = v7; h[8] = v8; h[9] = p1 << 8 | w;
+                if (full == 2) {
+                    const u32 nn = pos >= lim + 2 * (size_t)row ? s[pos - 2 * (size_t)row] : 0, ww = pos >= lim + 2 * bpp ? s[pos - 2 * bpp] : 0;
+                    h[10] = (pr << 8 | w) + (1u << 24); h[11] = (pr << 8 | n) + (2u << 24); h[12] = (n << 16 | nn << 8 | ne) + (3u << 24); h[13] = (w << 16 | ww << 8 | (u32)gr) + (4u << 24);
+                }
+            } else { h[0] = v1; h[1] = v3; h[2] = v5; h[3] = v6; h[4] = v7; h[5] = v8; }
+            for (int i = 0; i < na; i++) h[i] = (h[i] ^ ch << 28) * 0x9E3779B1u + (u32)i * 0x5BD1E995u + 11;
+            col = pr;
+        }
+#undef ORDER
+
+        for (int i = 0; i < na; i++) PREFETCH_BUCKET(m, i, h[i], mask);
+
+        /* ---- long match: where did the last six bytes occur before? ---- */
+        if (mlen > 0 && s[mptr] == c1) { mptr++; if (mlen < 65535) mlen++; }
+        else mlen = 0;
+        if (pos >= MATCH_MIN) {
+            if (!mlen && m->mm[mh]) {
+                mptr = m->mm[mh];
+                while (mlen < 400 && (size_t)mlen < mptr && s[mptr - 1 - (size_t)mlen] == s[pos - 1 - (size_t)mlen]) mlen++;
+                if (mlen < MATCH_MIN) mlen = 0;
+            }
+            m->mm[mh] = (u32)pos;
+        }
+        const int ml = mlen < 16 ? mlen : mlen < 32 ? 16 + (mlen - 16) / 4 : mlen < 400 ? 20 + mlen / 32 : 40;
+        const int mq = mlen < 16 ? 1 : mlen < 32 ? 2 : 3;
+        const u32 expect = mlen > 0 ? s[mptr] | 256u : 0;
+
+        const i32 lr = (i32)(393 + 5369856 / (4096 + m->seen));
+        if (m->seen < 1u << 30) m->seen++;
+#if MIX_FULL
+        i32 (*wbs)[MIX_IN] = mode == 3 ? &m->w_pix[col * 8] : mode == 2 ? &m->w_col[(col & 255) * 8] : &m->w_c1[c1 * 8];
+        const u32 o3 = (c4 & 0xffffff) * 0x9E3779B1u >> 16;
+#endif
+        const u32 o1 = mode == 3 ? col : c1;
+        Bucket *cur[MIX_CTX];
+        u32 c0 = 1;
+        const int byte = c->mode == RC_DEC ? 0 : s[pos];
+
+        for (int b = 7; b >= 0; b--) {
+            i32 *row1 = m->apm1[c0 | o1 << 8];
+            PREFETCH(row1 + 4);
+            PREFETCH(row1 + 20);
+#if MIX_FULL
+            i32 *row2 = m->apm2[(o3 ^ (c0 * 0x9D5u)) & 0xffff];
+            PREFETCH(row2 + 4);
+            PREFETCH(row2 + 20);
+#endif
+            if (b == 7 || b == 3) {
+                if (b == 3) for (int i = 0; i < na; i++) {
+                    h[i] += c0 * 0x6F4F2A35u;
+                    PREFETCH_BUCKET(m, i, h[i], mask);
+                }
+                for (int i = 0; i < na; i++) cur[i] = find_bucket(m->tab[i], mask, h[i]);
+            }
+            const int node = b >= 4 ? (int)c0 - 1 : (int)((1u << (3 - b)) | (c0 & ((1u << (3 - b)) - 1))) - 1;
+
+            /* 1. every context predicts */
+            Slot *sl[MIX_CTX];
+            u16 *ip[MIX_CTX];
+            i32 in[LANES] = { 0 };
+            int seen = 0;
+            for (int i = 0; i < na; i++) {
+                Slot *q = sl[i] = &cur[i]->s[node];
+                ip[i] = &ind[i][q->hist][count_class[q->n]];
+                in[LANE1(i)] = stretch16(q->p) * confidence[q->n] >> 2;
+                in[LANE2(i)] = q->n ? stretch16(*ip[i]) : 0;
+            }
+            for (int i = 0; i < nord; i++) seen = sl[i]->n ? i + 1 : seen;
+            const int mbit = expect && expect >> (b + 1) == c0 ? (int)(expect >> b) & 1 : -1;
+            const int ms = mbit < 0 ? 0 : mq;
+            Slot *q0 = &m->order0[c0];
+            u16 *ip0 = &ind[MIX_CTX][q0->hist][count_class[q0->n]];
+            if (mode == 3) {
+                const int v = (int)(c0 << (b + 1) & 255);
+                in[LANE_O0] = stretch16(logistic_bit(v, 1 << b, pd32, slope));
+                in[LANE_O0 + 1] = stretch16(logistic_bit(v, 1 << b, pd32, slope * 2 / 5));
+            } else {
+                in[LANE_O0] = stretch16(q0->p) * confidence[q0->n] >> 2;
+                in[LANE_O0 + 1] = q0->n ? stretch16(*ip0) : 0;
+            }
+            in[LANE_O0 + 2] = mbit < 0 ? 0 : mbit ? stretch16(m->mm_p[ml]) : -stretch16(m->mm_p[ml]);
+            in[LANE_O0 + 3] = 77;
+
+            /* 2. a small gated network combines them */
+            i32 *wa = m->w_c0[mode][c0], *wc = m->w_state[mode][seen * 32 + ms * 8 + b];
+            const i32 da = dot(wa, in, LANES), dc = dot(wc, in, LANES);
+            i32 *w2 = m->w_final[mode][ms * 256 + (int)c0];
+#if MIX_FULL
+            i32 *wb = wbs[b];
+            const i32 db = dot(wb, in, LANES);
+            const i64 st64 = ((i64)da * w2[0] + (i64)db * w2[1] + (i64)dc * w2[2]) >> 16;
+#else
+            const i64 st64 = ((i64)da * w2[0] + (i64)dc * w2[2]) >> 16;
+#endif
+            const i32 st = st64 > SQ_MAX ? SQ_MAX : st64 < -SQ_MAX ? -SQ_MAX : (i32)st64;
+            const int p0 = squash14(st);
+            i32 *a1;
+            const int q1 = apm_get(row1, st, &a1);
+#if MIX_FULL
+            i32 *a2;
+            const int q2 = apm_get(row2, st, &a2);
+            int p = (2 * p0 + 3 * q1 + 3 * q2) >> 3;
+#else
+            int p = (p0 + q1) >> 1;
+#endif
+            p = p < 1 ? 1 : p > 65535 ? 65535 : p;
+
+            /* 3. code the bit */
+            const int bit = rc_bit(c, (u32)p, byte >> b & 1);
+
+            /* 4. learn from it */
+            const i32 y = bit ? 65535 : 0;
+            const i64 e2 = y - p0;
+            w2[0] = clamp_w2(w2[0] + ((e2 * da) >> 23));
+            w2[2] = clamp_w2(w2[2] + ((e2 * dc) >> 23));
+            train(wa, in, (y - squash14(da)) * lr >> 10, LANES);
+            train(wc, in, (y - squash14(dc)) * lr >> 10, LANES);
+            *a1 += ((bit << 22) - *a1) >> 6;
+#if MIX_FULL
+            w2[1] = clamp_w2(w2[1] + ((e2 * db) >> 23));
+            train(wb, in, (y - squash14(db)) * lr >> 10, LANES);
+            *a2 += ((bit << 22) - *a2) >> 6;
+#endif
+            for (int i = 0; i < na; i++) {
+                if (sl[i]->n) *ip[i] = (u16)(*ip[i] + ((y - *ip[i]) >> 7));
+                slot_update(sl[i], bit);
+            }
+            if (q0->n) *ip0 = (u16)(*ip0 + ((y - *ip0) >> 7));
+            slot_update(q0, bit);
+            if (mbit >= 0) m->mm_p[ml] = (u16)(m->mm_p[ml] + (((mbit == bit ? 65535 : 0) - m->mm_p[ml]) >> 7));
+            c0 = c0 * 2 + (u32)bit;
+        }
+
+        /* ---- update the history ---- */
+        u32 ch = c0 & 255;
+        if (c->mode == RC_DEC) s[pos] = (u8)ch;
+        if (mode == 3) {
+            const int d = (int)ch - (int)col;
+            m->ierr[pos & (PIX_ERR - 1)] = (u16)(d < 0 ? -d : d);
+            rls_update(ir, ch - pd);
+        }
+        c8 = c8 << 8 | ch;
+        if (ch >= 'A' && ch <= 'Z') ch += 32;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128) word = (word + ch + 1) * 0x2C9277B5u;
+        else if (word) { prev2 = prev; prev = word; word = 0; }
+        if (ch == 10) { line2 = line; line = pos + 1; }
+    }
+    m->word = word;
+    m->prev = prev;
+    m->prev2 = prev2;
+    m->line = line;
+    m->line2 = line2;
+    m->mptr = mptr;
+    m->mlen = mlen;
+}
+#undef LANES
+#undef LANE1
+#undef LANE2
+#undef LANE_O0
+#undef MIX_FULL
+#undef MIX_NAME
+#undef MIX_TARGET

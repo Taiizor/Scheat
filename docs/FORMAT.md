@@ -1,0 +1,221 @@
+# The Scheat format, version 1
+
+This document describes `.scheat` files precisely enough to write a compatible
+decoder. The C sources in [`c/src`](../c/src) are the reference; where this text
+and the sources disagree, the sources (and the vectors in
+[`testdata/vectors`](../testdata/vectors)) are right, and the text is a bug.
+
+*Conventions.* All numbers are little-endian unless noted. `u8`, `u16`, `u32`,
+`u64` are unsigned integers. `varint` is an unsigned LEB128 number: seven bits per
+byte, least significant group first, the high bit marks continuation. `>>` on
+signed numbers is an arithmetic shift. `segment` always means 32768 bytes.
+
+## 1. File
+
+A file is a sequence of one or more **frames**. Every frame is independent;
+concatenating files gives a valid file whose content is the concatenation. There is
+no index and no trailer. The reference tool starts a new frame every 64 to 512 MiB
+of input, depending on the level.
+
+## 2. Frame
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | 4 bytes | `53 43 48 54` (`SCHT`) |
+| version, level | u8 | high nibble: format version (1); low nibble: level 0-9, informative |
+| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; others must be 0 |
+| content size | varint | at most 2^30 |
+| body size | varint | bytes after the header, checksum included |
+| memory | varint | MiB a single-threaded decoder needs, rounded up; informative |
+| header check | u16 | low 16 bits of XXH64 (seed 0) over all previous header bytes |
+| body | | see below |
+| content check | u64 | XXH64 (seed 0) of the content |
+
+Unknown versions and unknown flag bits must be refused. If the *stored* flag is set,
+the body is the content itself followed by the content check.
+
+## 3. Body
+
+```
+varint  number of layers (at most 8)
+        per layer, in the order the encoder applied them:
+          u8      layer id (section 4)
+          varint  size of the data before this layer
+          varint  size of the layer's side information
+varint  T: size of the data after all layers
+runs    until all ceil(T / 32768) segments are described:
+          varint  (count - 1) << 3 | kind
+          varint  parameter                        (absent for kind 4)
+if there are segments of kind 0:
+          u8      codec << 5 | table_bits
+          varint  W: number of warm-up segments
+per kind 0..3 that occurs:
+          varint  number of groups (1..256)
+varint  size of every job's stream, in job order
+bytes   side information of every layer, in the order above
+bytes   the job streams, in job order
+bytes   the raw segments (kind 4), in order
+```
+
+The first layer's "size before" is the content size. Without layers, T equals the
+content size. A decoder must refuse sizes above 2^31 and sizes above
+`64 * content size + 64 MiB + 32768`.
+
+### Segments
+
+The transformed data is cut into segments of 32768 bytes (the last one may be
+shorter). Each has a kind:
+
+| Kind | Name | Coded by | Parameter |
+|---|---|---|---|
+| 0 | general | codec given above (section 6 or 7) | section 7: 0 text, 1 binary, 2-16383 record length, or pixels |
+| 1 | mono | signal coder (section 8) | sample layout |
+| 2 | stereo | signal coder | sample layout |
+| 3 | pixels | signal coder | pixels |
+| 4 | raw | nothing | none |
+
+A *pixel* parameter is `class << 14 | row`: rows of `row` bytes (32-16383) and
+1, 3 or 4 bytes per pixel for class 1, 2, 3.
+
+A *sample layout* is: bits 0-12 image width in samples (mono only; 0: not an image,
+otherwise 32-4096), bit 13 big-endian samples, bit 14 samples of 24 instead of 16
+bits, bits 15-17 the offset of the first complete sample frame in the segment. Within
+a run, the offset of the next segment is `(offset - 32768) mod frame`, where `frame`
+is the size of one sample of every channel in bytes.
+
+### Jobs
+
+The segments of each kind, in order, form a list. Kind 0: the first W segments are
+the *warm-up*. The remaining n segments of a list are divided into G groups; group g
+holds list items `W + n*g/G` up to `W + n*(g+1)/G` (integer division, W = 0 for the
+other kinds). Every group is one **job** with its own arithmetic coder stream. Job
+order: the warm-up (if W > 0), the groups of kind 3, 2, 1, then those of kind 0.
+
+A job sees its segments as one contiguous buffer. General jobs that use context
+mixing with W > 0 start from a copy of the model left behind by the warm-up job, and
+their buffer starts with the warm-up data as history. All other jobs start with a
+fresh model. Adjacent segments of a job whose indices are consecutive and whose
+parameters continue each other are coded in one go; this matters wherever a rule
+below refers to the start of a *stretch*.
+
+## 4. Layers
+
+Layers transform the whole buffer. A decoder undoes them in reverse order.
+
+### 4.1 Recompression (id 1)
+
+Compressed streams inside the data are replaced by their uncompressed content.
+Side information:
+
+```
+varint  size of the plan
+varint  number of batches B
+varint  size of each batch stream, B times
+bytes   plan
+bytes   batch streams
+```
+
+The plan is an arithmetic coder stream (section 5) listing the streams: count, then
+for each one the distance from the end of the previous one, kind, size of the
+replacement, whether a new batch starts, and parameters depending on the kind. Each
+batch stream holds what is needed to rebuild the streams of the batch exactly:
+
+* **deflate, zlib, PNG.** The decisions of the original encoder (literal, or match
+  with length and distance) are predicted by imitating zlib's match search with one of
+  the parameter sets in `deflate.c`; only mispredictions are coded. Block boundaries,
+  block types and Huffman tables are predicted as well. For zlib and PNG the header
+  bytes are in the plan and the Adler-32 is recomputed. PNG image data is re-split into
+  IDAT chunks. If `row` is non-zero, scanline filters were undone: the replacement
+  holds all filter bytes first, then the plain pixels.
+* **JPEG.** The replacement holds everything but the entropy coded data. The DCT
+  coefficients are in the batch stream, coded with the model in `jpeg.c`.
+* **GIF.** The replacement is the array of palette indices. The LZW codes are rebuilt by
+  a greedy encoder; the positions of the clear codes are coded.
+* **base64.** The replacement is the decoded data. Line length and line ending are in the
+  plan.
+
+The layer can occur several times, for example for a PNG inside a ZIP inside a gzip file.
+
+### 4.2 Branch targets (id 2)
+
+Relative call targets in executables are made absolute. Side information: varint count,
+then per region varint gap since the previous region's end and varint
+`length << 2 | architecture` (1: x86, 2: ARM64). See `x86()` and `arm64()` in
+`filters.c`.
+
+### 4.3 Long repeats (id 3)
+
+Copies of at least 2048 bytes are removed. Side information: varint count, then per
+copy: varint number of bytes to take from the input first, varint length - 2048, varint
+distance (at least the length).
+
+## 5. Arithmetic coder
+
+A binary arithmetic coder with 64-bit state and 16-bit probabilities. To decode a bit
+that is 1 with probability p/65536:
+
+```
+bound = (range >> 16) * p
+if code < bound:  bit = 1; range = bound
+else:             bit = 0; code -= bound; range -= bound
+if range < 2^32:  range <<= 32; code = code << 32 | next 32 bits (big-endian)
+```
+
+Initially `range = 2^64 - 1` and `code` is the first 64 bits of the stream. The encoder
+may drop up to four trailing zero bytes; missing bytes read as zero. A decoder that
+needs more than 8 bytes beyond the end must report an error.
+
+*Adaptive bits* (`Prob`) average a fast and a slow estimate (shifts 5 and 8), clamped to
+32..65503. Trees code n-bit numbers most significant bit first, with one adaptive bit
+per tree node. Numbers of unknown size use an adaptive Elias-gamma code (`rc_num`).
+
+*Numeric tables.* `stretch(p) = round(256 * ln(p / (1 - p)))` for 4096 values of p, and
+its inverse `squash`. The entries are computed from `+ - * /` on binary64 as in
+`common.c`, which gives the same integers everywhere.
+
+## 6. Codec 0: dictionary coder
+
+LZ77 with a 12-state history, four repeated distances and context-coded tokens in the
+style of LZMA (`lz.c`). The first (raw) bit tells whether the low two bits of the position
+are used as context. Lengths are 2-273.
+
+## 7. Codecs 1-3: context mixing
+
+Every bit is predicted by 6, 9-10 or 14 context models (codec 1, 2, 3) plus a match
+model; a gated linear network with integer weights combines the predictions, adaptive
+probability maps refine the result (`mix.c`, `mix_code.inc`). The contexts depend on the
+segment parameter: words and columns for text, skipping contexts for binary data, the
+rows above for records, and a least-squares pixel prediction for images. All arithmetic
+is integer, except for that pixel prediction.
+
+The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
+bytes per context, where `size` is 32768 times the number of segments a job sees at most:
+W plus the group size, rounded up.
+
+## 8. Signal coder
+
+Samples or pixels are predicted by recursive least squares (`rls.h`), and the rounded
+error is coded with a context derived from the size of recent errors (`sampled.c`).
+
+**This is the only part of the format that needs floating point.** The operations are
+restricted to `+ - * /` and comparisons on IEEE-754 binary64 with round-to-nearest, and
+are carried out in exactly the order of `rls.h`. Implementations must not use fused
+multiply-add, extended precision or reassociation: the smallest difference makes the
+decoder lose track. The content check detects such a mistake.
+
+## 9. Limits
+
+| | |
+|---|---|
+| Content of one frame | 2^30 bytes |
+| Transformed data of one frame | 2^31 bytes |
+| Layers | 8 |
+| Groups per kind | 256 |
+| Size of a file | unlimited (frames are independent) |
+
+## 10. Compatibility
+
+The version nibble changes when old decoders could misread new files. Within version 1
+every encoder must produce files that every version 1 decoder can read. Encoders are free
+to make different decisions; the encoders in this repository nevertheless produce
+identical output, which the test vectors verify.

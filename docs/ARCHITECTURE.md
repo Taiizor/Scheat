@@ -1,0 +1,73 @@
+# Architecture
+
+How a file travels through Scheat, and where to find each step.
+
+```
+input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── groups ── arithmetic coder
+                                  │            │                │
+                                  │            │                └ coded in parallel
+                                  │            └ text, records, pixels, sound or noise?
+                                  └ unpack ZIP/PDF/PNG/JPEG/..., branch filter, long repeats
+```
+
+| Step | C | Rust | Go | C# |
+|---|---|---|---|---|
+| Public API, frames, jobs | `frame.c` | `frame.rs`, `lib.rs` | `frame.go`, `scheat.go` | `Frame.cs`, `ScheatCodec.cs` |
+| Finding and rebuilding streams | `recompress.c` | `recompress.rs` | `recompress.go` | `Recompress.cs` |
+| Deflate / JPEG / GIF | `deflate.c`, `jpeg.c`, `gif.c` | `deflate.rs`, `jpeg.rs`, `gif.rs` | `deflate.go`, `jpeg.go`, `gif.go` | `Deflate.cs`, `Jpeg.cs`, `Gif.cs` |
+| Branch filter, long repeats | `filters.c` | `filters.rs` | `filters.go` | `Filters.cs` |
+| Uncompressed pictures and sound | `media.c` | `media.rs` | `media.go` | `Media.cs` |
+| Choosing a model per segment | `analyse.c` | `analyse.rs` | `analyse.go` | `Analyse.cs` |
+| Dictionary coder (levels 1-5) | `lz.c` | `lz.rs` | `lz.go` | `Lz.cs` |
+| Context mixing (levels 6-9) | `mix.c`, `mix_code.inc` | `mix.rs` | `mix.go` | `Mix.cs` |
+| Signal coder | `sampled.c`, `rls.h` | `sampled.rs`, `rls.rs` | `sampled.go`, `rls.go` | `Sampled.cs`, `Rls.cs` |
+| Tables, coder, checksums | `common.c`, `common.h` | `common.rs` | `common.go` | `Common.cs` |
+
+The command line tool exists once, in C (`c/cli`).
+
+## Levels
+
+| Level | General data | Recompression | Signals | Groups | Frame |
+|---|---|---|---|---|---|
+| 0 | stored | – | – | – | 64 MiB |
+| 1 | LZ, greedy, one candidate | – | – | 4 MiB | 64 MiB |
+| 2 | LZ, lazy, 6 candidates | yes | – | 4 MiB | 64 MiB |
+| 3 | LZ, lazy, 32 candidates | yes | yes | 8 MiB | 64 MiB |
+| 4 | LZ, optimal parsing, 16 candidates | yes | yes | 8 MiB | 64 MiB |
+| 5 | LZ, optimal parsing, 96 candidates | yes | yes | 16 MiB | 128 MiB |
+| 6 | mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
+| 7 | mixing, 9-10 contexts | yes | yes | 0.5-8 MiB, at most 16 | 128 MiB |
+| 8 | mixing, 9-10 contexts, larger tables | yes | yes | 4-8 MiB, at most 8 | 256 MiB |
+| 9 | mixing, 14 contexts | yes | yes | one | 512 MiB |
+
+## Principles
+
+**Never trust the prediction of how a file was made.** A compressed stream inside the
+data is only taken apart after it has been put back together from the recorded
+information and compared with the original. Everything unusual is simply left alone.
+
+**Parallelism without losing much.** Context mixing learns while it codes, so
+independent blocks would each start knowing nothing. The first part of the data is
+therefore coded alone (the *warm-up*), and every group starts with a copy of that model.
+Copies of data in other groups are removed beforehand by the long-repeat layer.
+
+**Same input, same output.** The number of threads, the processor, the compiler and the
+programming language never influence the result. This makes results reproducible and
+testing simple: `testdata/vectors/manifest.txt` lists what every implementation must
+produce.
+
+## Rules for ports
+
+The C code is the reference. The four implementations follow the same structure on
+purpose, so that a change can be carried over file by file.
+
+1. Integer types and widths matter. Unsigned arithmetic wraps; signed values never
+   overflow; `>>` on signed numbers is arithmetic; division truncates towards zero.
+2. Floating point appears in two places only: building the numeric tables (`common`) and
+   the RLS predictor (`rls`). Use binary64, keep the order of operations, and make sure the
+   compiler neither fuses multiply-add nor reorders. (Go fuses on some processors: wrap
+   products in an explicit `float64(...)` conversion.) The constant 1/0.998 must be the
+   double `1.002004008016032`.
+3. Damaged input must lead to an error, never to a crash or to wrong data. Memory must not
+   be allocated in proportion to unchecked numbers.
+4. Encoders must reproduce the vectors exactly.

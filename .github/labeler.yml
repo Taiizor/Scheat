@@ -1,0 +1,32 @@
+# Which files give a pull request which label. Used by workflows/label.yml; every label
+# must be defined in labels.json.
+c:
+  - changed-files:
+      - any-glob-to-any-file: ["c/include/**", "c/src/**", "c/CMakeLists.txt", "c/cmake/**"]
+cli:
+  - changed-files:
+      - any-glob-to-any-file: "c/cli/**"
+rust:
+  - changed-files:
+      - any-glob-to-any-file: "rust/**"
+go:
+  - changed-files:
+      - any-glob-to-any-file: "go/**"
+csharp:
+  - changed-files:
+      - any-glob-to-any-file: "csharp/**"
+format:
+  - changed-files:
+      - any-glob-to-any-file: ["docs/FORMAT.md", "testdata/vectors/**"]
+benchmark:
+  - changed-files:
+      - any-glob-to-any-file: ["bench/**", "docs/BENCHMARKS.md"]
+tests:
+  - changed-files:
+      - any-glob-to-any-file: ["c/tests/**", "c/fuzz/**", "rust/tests/**", "go/*_test.go", "csharp/tests/**", "testdata/**"]
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["**/*.md", "docs/**"]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "tools/**"]

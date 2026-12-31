@@ -2,15 +2,19 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    labels: [dependencies, ci]
     schedule: { interval: weekly }
     groups:
       actions: { patterns: ["*"] }
   - package-ecosystem: cargo
     directory: /rust
+    labels: [dependencies, rust]
     schedule: { interval: weekly }
   - package-ecosystem: gomod
     directory: /go
+    labels: [dependencies, go]
     schedule: { interval: weekly }
   - package-ecosystem: nuget
     directory: /csharp
+    labels: [dependencies, csharp]
     schedule: { interval: weekly }

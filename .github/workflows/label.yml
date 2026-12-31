@@ -1,0 +1,60 @@
+# Labels: keeps the repository's labels the same as .github/labels.json, and gives pull
+# requests and bug reports the labels of the parts they are about.
+name: Labels
+on:
+  push:
+    branches: [develop]
+    paths: [.github/labels.json, .github/workflows/label.yml]
+  # Runs with the workflow and the settings of the default branch and never touches the code of
+  # the pull request, so it is safe for forks, too.
+  pull_request_target:
+  issues: { types: [opened] }
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  define:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create or update (labels that are not in the file stay as they are)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          jq -r '.[] | [.name, .color, .description] | @tsv' .github/labels.json |
+          while IFS=$'\t' read -r name color description; do
+            gh label create "$name" --color "$color" --description "$description" --force
+          done
+
+  pull-request:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: write }
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+
+  issue:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions: { issues: write }
+    steps:
+      - name: Read the answers of the bug report form
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          part=$(printf '%s\n' "$BODY" | tr -d '\r' | awk '/^### Which part\?$/ { found = 1; next } found && NF { print; exit }')
+          labels=(-f "labels[]=needs triage")
+          case "$part" in
+            "Command line tool") labels+=(-f "labels[]=cli") ;;
+            "C library") labels+=(-f "labels[]=c") ;;
+            Rust) labels+=(-f "labels[]=rust") ;;
+            Go) labels+=(-f "labels[]=go") ;;
+            "C#") labels+=(-f "labels[]=csharp") ;;
+            Documentation) labels+=(-f "labels[]=documentation") ;;
+          esac
+          if printf '%s\n' "$BODY" | grep -qiF -- "- [x] Compressed data could not be restored correctly"; then labels+=(-f "labels[]=data loss"); fi
+          gh api "repos/$GH_REPO/issues/$NUMBER/labels" "${labels[@]}" --silent

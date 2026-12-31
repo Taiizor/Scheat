@@ -1,0 +1,28 @@
+[
+  { "name": "bug", "color": "d73a4a", "description": "Something isn't working" },
+  { "name": "enhancement", "color": "a2eeef", "description": "New feature or request" },
+  { "name": "compression", "color": "8250df", "description": "A file or file type compresses worse than it should" },
+  { "name": "performance", "color": "bf8700", "description": "Speed or memory use" },
+  { "name": "documentation", "color": "0075ca", "description": "Improvements or additions to documentation" },
+  { "name": "question", "color": "d876e3", "description": "Further information is requested" },
+
+  { "name": "c", "color": "555555", "description": "C library" },
+  { "name": "cli", "color": "555555", "description": "Command line tool" },
+  { "name": "rust", "color": "dea584", "description": "Rust implementation" },
+  { "name": "go", "color": "00add8", "description": "Go implementation" },
+  { "name": "csharp", "color": "178600", "description": "C# / .NET implementation" },
+
+  { "name": "format", "color": "b60205", "description": "File format or test vectors: all implementations must follow" },
+  { "name": "benchmark", "color": "fbca04", "description": "Benchmark, its corpus or its results" },
+  { "name": "tests", "color": "bfd4f2", "description": "Tests, fuzzers and test data" },
+  { "name": "ci", "color": "bfdadc", "description": "Workflows, release tooling and repository settings" },
+  { "name": "dependencies", "color": "0366d6", "description": "Updates of dependencies and actions" },
+
+  { "name": "data loss", "color": "b60205", "description": "Data could not be restored correctly: comes first" },
+  { "name": "needs triage", "color": "ededed", "description": "Not looked at yet" },
+  { "name": "good first issue", "color": "7057ff", "description": "Good for newcomers" },
+  { "name": "help wanted", "color": "008672", "description": "Extra attention is needed" },
+  { "name": "duplicate", "color": "cfd3d7", "description": "This issue or pull request already exists" },
+  { "name": "invalid", "color": "e4e669", "description": "This doesn't seem right" },
+  { "name": "wontfix", "color": "ffffff", "description": "This will not be worked on" }
+]

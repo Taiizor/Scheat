@@ -29,6 +29,9 @@ typedef int64_t i64;
 #error "Scheat needs FLT_EVAL_METHOD 0 or 1 (on 32-bit x86 use -msse2 -mfpmath=sse)"
 #endif
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fp_contract(off)                        /* GCC and Clang: -ffp-contract=off, see CMakeLists.txt */
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #define PREFETCH(p) __builtin_prefetch(p)
 #define ALWAYS_INLINE static inline __attribute__((always_inline))

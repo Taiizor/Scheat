@@ -48,11 +48,26 @@ def write(r, programs, path):
     rows.append(["**All files**", len(every), mb(n)] + [f"**{x:.1f}**" if x < min(v) + 0.05 else f"{x:.1f}" for x in v])
     w(table(["Kind", "Files", "MB"] + cols, rows))
 
+    # ---------------- whole applications
+    apps = r.get("apps", {})
+    if apps:
+        n = sum(a["bytes"] for a in apps.values())
+        w(f"\n## Whole applications\n\n{len(apps)} applications as they are installed, {mb(n)} MB in {sum(a['files'] for a in apps.values()):,} files, compressed as directories. "
+          "They were picked once for this comparison, **not used during development**, and none was left out. Here every program may use all 4 processors, and 7-Zip and RAR "
+          "may use their large dictionaries. Sizes in MB; time and the highest memory use over all applications.\n")
+        rows = []
+        for p in next(iter(apps.values()))["results"]:
+            v = [a["results"][p] for a in apps.values()]
+            size = sum(x["size"] for x in v)
+            rows.append((size, [f"**{p}**" if p.startswith("scheat") else p] + [mb(x["size"]) for x in v] + [f"{mb(size)}", f"{100 * size / n:.1f}"] +
+                         [f"{sum(x[k] for x in v):.0f}" for k in ("compress", "decompress")] + [f"{max(x[k] for x in v):.0f}" for k in ("compress_mem", "decompress_mem")]))
+        w(table(["Program"] + list(apps) + ["Total", "%", "Compress s", "Decompress s", "Compress MiB", "Decompress MiB"], [x for _, x in sorted(rows, key=lambda x: x[0])]))
+
     # ---------------- Silesia
     n = sum(files[f] for f in silesia)
     w(f"\n## Silesia corpus\n\nThe usual reference set for general purpose compressors: 12 files, {mb(n)} MB. Total compressed size, every file on its own.\n")
-    w("> Seven of these files (`dickens`, `nci`, `ooffice`, `osdb`, `samba`, `webster`, `xml`) influenced design decisions in Scheat, so expect it to look slightly better here than on unknown data. "
-      "The table above does not have this problem.\n")
+    w("> Most of these files influenced design decisions in Scheat, so expect it to look slightly better here than on unknown data. "
+      "The tables above do not have this problem.\n")
     rows = sorted(([p, total(p, silesia)] for p in RIVALS + OURS), key=lambda x: x[1])
     w(table(["Program", "Bytes", "% of original"], [[f"**{p}**" if p.startswith("scheat") else p, f"{b:,}", f"{100 * b / n:.2f}"] for p, b in rows]))
     w("\nPer file (bytes):\n")
@@ -114,7 +129,7 @@ def write(r, programs, path):
     w("- **Sizes** are exact file sizes of the archives, including headers. **Speed** was measured with nothing else running, once per program.")
     w("- **Settings:** the strongest usual setting of every program plus some fast ones. The exact commands are in `PROGRAMS` in `bench/bench.py`.")
     w("- **Fairness:** corpora are downloaded from fixed versions, so anyone can repeat the measurements:\n")
-    w("```sh\ncmake -S c -B c/build && cmake --build c/build --parallel\npython3 bench/bench.py fetch\npython3 bench/bench.py sizes      # hours, runs in parallel\npython3 bench/bench.py speed      # on an idle machine\npython3 bench/bench.py report\n```\n")
+    w("```sh\ncmake -S c -B c/build && cmake --build c/build --parallel\npython3 bench/bench.py fetch\npython3 bench/bench.py sizes      # hours, runs in parallel\npython3 bench/bench.py speed      # on an idle machine\npython3 bench/bench.py apps       # the same\npython3 bench/bench.py report\n```\n")
     if r.get("versions"):
         w("<details><summary>Program versions</summary>\n")
         w(table(["Program", "Version"], [[p, v] for p, v in r["versions"].items() if not p.startswith("scheat") or p == "scheat -9"], [":--", ":--"]))

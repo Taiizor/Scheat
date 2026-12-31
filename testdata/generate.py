@@ -238,11 +238,25 @@ def arm64():
     code = bytearray()
     targets = [R.randrange(0, 12000) for _ in range(40)]
     while len(code) < 48000:
-        code += struct.pack("<I", R.choice([0xD503201F, 0xA9BF7BFD, 0x910003FD, 0xF9400000 | R.randrange(1 << 10), 0xAA0003E0 | R.randrange(32) << 16]))
+        code += struct.pack("<I", R.choice([0xD503201F, 0xA9BF7BFD, 0x910003FD, 0xF9400000 | R.randrange(1 << 10), 0xAA0003E8 | R.randrange(32) << 16]))
+        code += struct.pack("<I", R.choice([0xD2800000, 0xF9400000, 0xD65F03C0]))  # after ...E8: like a short x86 call
         code += struct.pack("<I", 0x94000000 | (R.choice(targets) - len(code) // 4) & 0x3FFFFFF)
     head = b"\x7fELF\2\1\1" + bytes(9) + struct.pack("<HHIQQQIHHHHHH", 2, 183, 1, 0x400200, 64, 0, 0, 64, 56, 1, 0, 0, 0)
     return (head + struct.pack("<IIQQQQQQ", 1, 5, 512, 0x400200, 0x400200, 90000, 90000, 65536)).ljust(512, b"\0") + bytes(code)
 save("arm64.elf", arm64())
+
+def tables():
+    """Tables of growing 16-bit numbers in pairs. They look like sound, but parts of them repeat."""
+    def ranges(count):
+        out, v = [], R.randrange(3000)
+        for _ in range(count):
+            a = v + R.randrange(1, 60)
+            v = a + R.choice([0, 0, 1, 2, 5, 9, 25, 80])
+            out += [a & 0x7FFF, v & 0x7FFF]
+        return struct.pack(f"<{len(out)}H", *out)
+    parts = [ranges(R.randrange(150, 500)) for _ in range(40)]
+    return b"".join(R.choice(parts) for _ in range(150))
+save("tables.bin", tables())
 
 def copies_gz():
     """1.4 MB made of a few pieces in random order, each a little different: copies of a few hundred bytes."""

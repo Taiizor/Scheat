@@ -54,8 +54,9 @@ func order0Cost(s []byte) uint64 {
 
 // lightModel is a miniature of the mixing model: orders 1-3.
 type lightModel struct {
-	t [3][1 << ltBits]uint16
-	w [3]int32
+	t    [3][1 << ltBits]uint16
+	w    [3]int32
+	each [seg]uint32 // the cost of every byte in the last segment
 }
 
 func (l *lightModel) cost(s []byte, a, end int) uint64 {
@@ -63,6 +64,7 @@ func (l *lightModel) cost(s []byte, a, end int) uint64 {
 	cost := uint64(0)
 	w0, w1, w2 := l.w[0], l.w[1], l.w[2]
 	for pos := a; pos < end; pos++ {
+		before := cost
 		c := uint32(last8(s, pos))
 		h0, h1, h2 := c&255<<8, c&0xffff*0x9E3779B1>>(32-ltBits), (c&0xffffff+1)*0x85EBCA6B>>(32-ltBits)
 		c0, x := uint32(1), uint32(s[pos])
@@ -83,9 +85,37 @@ func (l *lightModel) cost(s []byte, a, end int) uint64 {
 			*q2 += uint16((y - int32(*q2)) >> 4)
 			c0 = c0*2 + bit
 		}
+		l.each[pos-a] = uint32(cost - before)
 	}
 	l.w = [3]int32{w0, w1, w2}
 	return cost
+}
+
+// repeated is the part of that cost that a dictionary saves: what repeats
+// something not far back. Tables do that, signals never.
+func (l *lightModel) repeated(s []byte, a, end int) uint64 {
+	const window, length, token = 1 << 18, 16, 24 << 16
+	from := max(a-window, 0)
+	last := make([]uint32, 1<<16)
+	sum, done := uint64(0), a
+	for i := from; i+length <= end; i++ {
+		p := s[i : i+length : i+length]
+		h := le32(p)*0x9E3779B1 ^ le32(p[4:])*0x85EBCA6B ^ le32(p[8:])*0xC2B2AE35 ^ le32(p[12:])*0x27D4EB2F
+		q := &last[h>>16]
+		if i >= a && *q != 0 && string(s[from+int(*q)-1:from+int(*q)-1+length]) == string(p) {
+			t := uint64(0)
+			for _, x := range l.each[max(i, done)-a : i+length-a] {
+				t += uint64(x)
+			}
+			if i > done || done == a {
+				t -= min(t, token)
+			}
+			sum += t
+			done = i + length
+		}
+		*q = uint32(i-from) + 1
+	}
+	return sum
 }
 
 // diffCost: 16-bit samples: roughly how many bits do the differences between neighbours need?
@@ -288,6 +318,11 @@ func (A *analysis) chunk(j int) {
 					if st < best-best/200 {
 						best, kind, par = st, segStereo, ph
 					}
+				}
+			}
+			if sound && H == nil && best < L-L/32 {
+				if t := l.repeated(s, a, end); t > raw/8 { // less: the plain background of a picture
+					L -= t
 				}
 			}
 			if !(best < L-L/32 && best < raw-raw/100) {

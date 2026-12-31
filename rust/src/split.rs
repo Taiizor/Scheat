@@ -71,27 +71,30 @@ struct Look {
 }
 fn look(b: &[u8], k: usize) -> Look {
     let stop = ((k + 1) * BLOCK).min(b.len().saturating_sub(7));
-    let (mut good, mut all, mut wide) = (0u32, 0u32, 0u32);
-    let mut near = |top: u8| {
+    let (mut at, mut all, mut wide) = ([0u32; 4], 0u32, 0u32); // at: short distances by position
+    let mut near = |i: usize, top: u8| {
         all += 1;
-        good += (top.wrapping_add(1) < 2) as u32; // top byte of a short distance, either way
+        at[i & 3] += (top.wrapping_add(1) < 2) as u32; // top byte of a short distance, either way
     };
     if k * BLOCK < stop {
-        for w in b[k * BLOCK..stop + 7].windows(8) {
+        for (i, w) in b[k * BLOCK..stop + 7].windows(8).enumerate() {
             let (x, y) = (w[0], w[1]);
             if x & 254 == 0xe8 {
-                near(w[4]);
+                near(i, w[4]);
             } else if (x == 0x0f && y & 0xf0 == 0x80) || (x == 0xff && y == 0x15) {
-                near(w[5]);
+                near(i, w[5]);
             } else if x & 0xf8 == 0x48 && matches!(y, 0x8b | 0x8d | 0x89) {
                 wide += 1;
                 if w[2] & 0xc7 == 5 {
-                    near(w[6]);
+                    near(i, w[6]);
                 }
             }
         }
     }
-    Look { good: good.min(255) as u8, code: good >= 10 && good * 3 >= all, wide: wide >= 24 }
+    let good: u32 = at.iter().sum();
+    // most of them at the same position modulo 4: numbers, or code of another processor
+    let uneven = at.iter().any(|x| x * 2 > good);
+    Look { good: good.min(255) as u8, code: good >= 10 && good * 3 >= all && !uneven, wide: wide >= 24 }
 }
 /// Marks the blocks that contain code.
 fn find_code(threads: usize, b: &[u8], h: &Hints) -> Vec<Look> {

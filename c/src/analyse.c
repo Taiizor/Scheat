@@ -9,7 +9,8 @@
 #define RECORD_MAX 1024u
 #define COST_MAX (~0ull >> 8)
 typedef struct { u16 t[3][1 << LT_BITS]; i32 w[3]; } Light;
-typedef struct { i16 x[4096 + SIG_WMAX]; u32 cnt[RECORD_MAX + 1]; } Scratch;
+#define LAST_BITS 16
+typedef struct { i16 x[4096 + SIG_WMAX]; u32 cnt[RECORD_MAX + 1], each[SEG], last[1 << LAST_BITS]; } Scratch;
 
 /* log2(v) with 16 fraction bits, interpolated linearly */
 static u32 lg(u64 v) {
@@ -25,10 +26,11 @@ static u64 order0_cost(const u8 *s, size_t n) {
     for (int i = 0; i < 256; i++) if (c[i]) t += (u64)c[i] * (lg(n) - lg(c[i]));
     return t;
 }
-/* a miniature of the mixing model: orders 1-3 */
-static u64 light_cost(Light *l, const u8 *s, size_t a, size_t end) {
+/* a miniature of the mixing model: orders 1-3. each[]: the cost of every byte */
+static u64 light_cost(Light *l, const u8 *s, size_t a, size_t end, u32 *each) {
     u64 cost = 0;
     for (size_t pos = a; pos < end; pos++) {
+        const u64 before = cost;
         const u32 c = (u32)last8(s, pos);
         const u32 h[3] = { (c & 255) << 8, (c & 0xffff) * 0x9E3779B1u >> (32 - LT_BITS), ((c & 0xffffff) + 1) * 0x85EBCA6Bu >> (32 - LT_BITS) };
         u32 c0 = 1;
@@ -50,8 +52,31 @@ static u64 light_cost(Light *l, const u8 *s, size_t a, size_t end) {
             }
             c0 = c0 * 2 + (u32)bit;
         }
+        each[pos - a] = (u32)(cost - before);
     }
     return cost;
+}
+/* The part of that cost that a dictionary saves: what repeats something not far back. Tables do that, signals never */
+static u64 repeated_cost(Scratch *z, const u8 *s, size_t a, size_t end) {
+    enum { WINDOW = 1 << 18, LEN = 16, TOKEN = 24 << 16 };
+    const size_t from = a > WINDOW ? a - WINDOW : 0;
+    size_t done = a;
+    u64 sum = 0;
+    memset(z->last, 0, sizeof z->last);
+    for (size_t i = from; i + LEN <= end; i++) {
+        const u8 *p = s + i;
+        const u32 h = le32(p) * 0x9E3779B1u ^ le32(p + 4) * 0x85EBCA6Bu ^ le32(p + 8) * 0xC2B2AE35u ^ le32(p + 12) * 0x27D4EB2Fu;
+        u32 *last = &z->last[h >> (32 - LAST_BITS)];
+        if (i >= a && *last && !memcmp(s + from + *last - 1, p, LEN)) {
+            u64 t = 0;
+            for (size_t k = i > done ? i : done; k < i + LEN; k++) t += z->each[k - a];
+            if (i > done || done == a) t = t > TOKEN ? t - TOKEN : 0;
+            sum += t;
+            done = i + LEN;
+        }
+        *last = (u32)(i - from) + 1;
+    }
+    return sum;
 }
 /* 16-bit samples: roughly how many bits do the differences between neighbours need? */
 static u64 diff_cost(const u8 *s, size_t a, size_t end, size_t step) {
@@ -145,9 +170,9 @@ static void analyse_chunk(void *ctx, int j) {
             if (!l) {
                 l = sch_alloc_raw(e, sizeof *l);
                 for (int k = 0; k < 3; k++) { l->w[k] = 26214; for (u32 q = 0; q < 1u << LT_BITS; q++) l->t[k][q] = 32768; }
-                if (i) light_cost(l, s, a - SEG, a);     /* warm up on the previous segment */
+                if (i) light_cost(l, s, a - SEG, a, z->each); /* warm up on the previous segment */
             }
-            const u64 L = light_cost(l, s, a, end);
+            u64 L = light_cost(l, s, a, end, z->each);
             u64 best = COST_MAX;
             if (sound) {
                 for (int k = 0; k < 3; k++) if (!g[k]) g[k] = sig_new(e);
@@ -169,6 +194,10 @@ static void analyse_chunk(void *ctx, int j) {
                     if (img < best - best / 200) { best = img; par = w; W = w; }
                     if (st < best - best / 200) { best = st; kind = SEG_STEREO; par = ph; }
                 }
+            }
+            if (sound && !H && best < L - L / 32) {
+                const u64 t = repeated_cost(z, s, a, end);
+                if (t > raw / 8) L -= t;                 /* less: the plain background of a picture */
             }
             if (!(best < L - L / 32 && best < raw - raw / 100)) {
                 par = 0;

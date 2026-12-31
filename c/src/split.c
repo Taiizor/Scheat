@@ -41,19 +41,27 @@ static void look(void *ctx, int job) {
     const size_t end = min_sz(((size_t)job + 1) * LOOK * BLOCK, L->n);
     for (size_t k = (size_t)job * LOOK; k * BLOCK < end; k++) {
         const size_t stop = min_sz((k + 1) * BLOCK, L->n < 8 ? 0 : L->n - 7);
-        u32 good = 0, all = 0, wide = 0;
+        u32 at[4] = { 0 }, all = 0, wide = 0;   /* at: short distances by position */
         for (size_t i = k * BLOCK; i < stop; i++) {
             const u8 x = b[i], y = b[i + 1];
-            if ((x & 254) == 0xe8) { all++; good += NEAR(b[i + 4]); }
-            else if (x == 0x0f && (y & 0xf0) == 0x80) { all++; good += NEAR(b[i + 5]); }
-            else if (x == 0xff && y == 0x15) { all++; good += NEAR(b[i + 5]); }
+            int d;                              /* where the top byte of the distance is */
+            if ((x & 254) == 0xe8) d = 4;
+            else if ((x == 0x0f && (y & 0xf0) == 0x80) || (x == 0xff && y == 0x15)) d = 5;
             else if ((x & 0xf8) == 0x48 && (y == 0x8b || y == 0x8d || y == 0x89)) {
                 wide++;
-                if ((b[i + 2] & 0xc7) == 5) { all++; good += NEAR(b[i + 6]); }
+                if ((b[i + 2] & 0xc7) != 5) continue;
+                d = 6;
             }
+            else continue;
+            all++;
+            at[i & 3] += NEAR(b[i + d]);
         }
+        const u32 good = at[0] + at[1] + at[2] + at[3];
+        /* most of them at the same position modulo 4: numbers, or code of another processor */
+        int uneven = 0;
+        for (int i = 0; i < 4; i++) uneven |= at[i] * 2 > good;
         L->good[k] = (u8)(good > 255 ? 255 : good);
-        L->kind[k] = (u8)((good >= 10 && good * 3 >= all) | (wide >= 24) << 1);
+        L->kind[k] = (u8)((good >= 10 && good * 3 >= all && !uneven) | (wide >= 24) << 1);
     }
 }
 /* Marks the blocks that contain code. Returns kind[]: bit 0: code, bit 1: 64-bit */

@@ -40,15 +40,19 @@ fn order0_cost(s: &[u8]) -> u64 {
 struct Light {
     t: [Box<[u16; 1 << LT_BITS]>; 3],
     w: [i32; 3],
+    /// The cost of every byte in the last segment.
+    each: Vec<u32>,
 }
 impl Light {
     fn new() -> Light {
-        Light { t: [boxed(32768), boxed(32768), boxed(32768)], w: [26214; 3] }
+        Light { t: [boxed(32768), boxed(32768), boxed(32768)], w: [26214; 3], each: Vec::with_capacity(SEG) }
     }
     fn cost(&mut self, s: &[u8], a: usize, end: usize) -> u64 {
         const MASK: u32 = (1 << LT_BITS) - 1;
         let mut cost = 0;
+        self.each.clear();
         for pos in a..end {
+            let before: u64 = cost;
             let c = last8(s, pos) as u32;
             let h1 = (c & 255) << 8;
             let h2 = (c & 0xffff).wrapping_mul(0x9E37_79B1) >> (32 - LT_BITS);
@@ -74,8 +78,36 @@ impl Light {
                 }
                 c0 = c0 * 2 + bit;
             }
+            self.each.push((cost - before) as u32);
         }
         cost
+    }
+    /// The part of that cost that a dictionary saves: what repeats something not far back.
+    /// Tables do that, signals never.
+    fn repeated(&self, s: &[u8], a: usize, end: usize) -> u64 {
+        const WINDOW: usize = 1 << 18;
+        const LEN: usize = 16;
+        const TOKEN: u64 = 24 << 16;
+        let from = a.saturating_sub(WINDOW);
+        let mut last = vec![0u32; 1 << 16];
+        let (mut sum, mut done) = (0, a);
+        for (i, p) in (from..).zip(s[from..end].windows(LEN)) {
+            let h = le32(p, 0).wrapping_mul(0x9E37_79B1)
+                ^ le32(p, 4).wrapping_mul(0x85EB_CA6B)
+                ^ le32(p, 8).wrapping_mul(0xC2B2_AE35)
+                ^ le32(p, 12).wrapping_mul(0x27D4_EB2F);
+            let last = &mut last[(h >> 16) as usize];
+            if i >= a && *last != 0 && s[from + *last as usize - 1..][..LEN] == *p {
+                let mut t: u64 = self.each[i.max(done) - a..i + LEN - a].iter().map(|&x| x as u64).sum();
+                if i > done || done == a {
+                    t = t.saturating_sub(TOKEN);
+                }
+                sum += t;
+                done = i + LEN;
+            }
+            *last = (i - from) as u32 + 1;
+        }
+        sum
     }
 }
 
@@ -204,7 +236,7 @@ fn analyse_chunk(x: &Analysis, j: usize) -> Res<Vec<(u8, u32)>> {
                 }
                 l
             });
-            let lc = light.cost(s, a, end);
+            let mut lc = light.cost(s, a, end);
             let mut best = COST_MAX;
             if let Some(h) = hint {
                 let frame = frame_bytes(h.kind, h.par) as usize;
@@ -224,6 +256,12 @@ fn analyse_chunk(x: &Analysis, j: usize) -> Res<Vec<(u8, u32)>> {
                 }
                 if stereo < best - best / 200 {
                     (best, kind, par) = (stereo, SEG_STEREO, ph);
+                }
+            }
+            if hint.is_none() && best < lc - lc / 32 {
+                let t = light.repeated(s, a, end);
+                if t > raw / 8 {
+                    lc -= t; // less: the plain background of a picture
                 }
             }
             if !(best < lc - lc / 32 && best < raw - raw / 100) {

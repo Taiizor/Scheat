@@ -68,28 +68,32 @@ type codeLook struct {
 }
 
 func lookAt(b []byte, k int) codeLook {
-	good, all, wide := 0, 0, 0
-	near := func(top byte) {
+	var at [4]int // short distances by position
+	all, wide := 0, 0
+	near := func(i int, top byte) {
 		all++
 		if top+1 < 2 { // top byte of a short distance, either way
-			good++
+			at[i&3]++
 		}
 	}
 	for i, stop := k*codeBlock, min((k+1)*codeBlock, len(b)-7); i < stop; i++ {
 		w := b[i : i+8 : i+8]
 		x, y := w[0], w[1]
 		if x&254 == 0xe8 {
-			near(w[4])
+			near(i, w[4])
 		} else if x == 0x0f && y&0xf0 == 0x80 || x == 0xff && y == 0x15 {
-			near(w[5])
+			near(i, w[5])
 		} else if x&0xf8 == 0x48 && (y == 0x8b || y == 0x8d || y == 0x89) {
 			wide++
 			if w[2]&0xc7 == 5 {
-				near(w[6])
+				near(i, w[6])
 			}
 		}
 	}
-	return codeLook{uint8(min(good, 255)), good >= 10 && good*3 >= all, wide >= 24}
+	good := at[0] + at[1] + at[2] + at[3]
+	// most of them at the same position modulo 4: numbers, or code of another processor
+	uneven := max(at[0], at[1], at[2], at[3])*2 > good
+	return codeLook{uint8(min(good, 255)), good >= 10 && good*3 >= all && !uneven, wide >= 24}
 }
 
 // findCode marks the blocks that contain code.

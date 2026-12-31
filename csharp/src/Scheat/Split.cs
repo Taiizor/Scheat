@@ -60,7 +60,9 @@ internal static class Split
     }
     private static Block Look(ReadOnlySpan<byte> b, long k)
     {
-        int good = 0, all = 0, wide = 0;
+        int all = 0, wide = 0;
+        Span<int> at = stackalloc int[4];       /* short distances by position */
+        at.Clear();
         for (long i = k * BLOCK, stop = Math.Min((k + 1) * BLOCK, b.Length - 7L); i < stop; i++)
         {
             ReadOnlySpan<byte> w = b.Slice((int)i, 8);
@@ -76,9 +78,12 @@ internal static class Split
             }
             else continue;
             all++;
-            good += top is 0 or 255 ? 1 : 0;
+            at[(int)i & 3] += top is 0 or 255 ? 1 : 0;
         }
-        return new Block { Good = (byte)Math.Min(good, 255), Code = good >= 10 && good * 3 >= all, Wide = wide >= 24 };
+        int good = at[0] + at[1] + at[2] + at[3];
+        /* most of them at the same position modulo 4: numbers, or code of another processor */
+        bool uneven = Math.Max(Math.Max(at[0], at[1]), Math.Max(at[2], at[3])) * 2 > good;
+        return new Block { Good = (byte)Math.Min(good, 255), Code = good >= 10 && good * 3 >= all && !uneven, Wide = wide >= 24 };
     }
     /// <summary>Marks the blocks that contain code.</summary>
     private static Block[] FindCode(Env e, byte[] b, int n, Hints h)

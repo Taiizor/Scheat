@@ -44,6 +44,7 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
     {
         private readonly Block _mem = new(3 * (1 << LT_BITS) * sizeof(ushort), zero: false);
         private int _w0 = 26214, _w1 = 26214, _w2 = 26214;
+        private readonly uint[] _each = new uint[SEG];  /* the cost of every byte in the last segment */
 
         public Light() => new Span<ushort>(_mem.P, 3 << LT_BITS).Fill(32768);
 
@@ -55,6 +56,7 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
             int w0 = _w0, w1 = _w1, w2 = _w2;
             for (long pos = a; pos < end; pos++)
             {
+                ulong before = cost;
                 uint c = (uint)Last8(s, pos), c0 = 1, byt = s[pos];
                 uint h0 = (c & 255) << 8, h1 = (c & 0xffff) * 0x9E3779B1u >> (32 - LT_BITS), h2 = ((c & 0xffffff) + 1) * 0x85EBCA6Bu >> (32 - LT_BITS);
                 for (int b = 7; b >= 0; b--)
@@ -73,10 +75,37 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
                     *q2 = (ushort)(*q2 + ((y - *q2) >> 4));
                     c0 = c0 * 2 + (uint)bit;
                 }
+                _each[pos - a] = (uint)(cost - before);
             }
             _w0 = w0; _w1 = w1; _w2 = w2;
             GC.KeepAlive(this);
             return cost;
+        }
+        /// <summary>The part of that cost that a dictionary saves: what repeats something not far back. Tables do that, signals
+        /// never.</summary>
+        public ulong Repeated(byte* s, long a, long end)
+        {
+            const int WINDOW = 1 << 18, LEN = 16;
+            const ulong TOKEN = 24 << 16;
+            long from = Math.Max(a - WINDOW, 0), done = a;
+            uint[] last = new uint[1 << 16];
+            ulong sum = 0;
+            for (long i = from; i + LEN <= end; i++)
+            {
+                ReadOnlySpan<byte> p = new(s + i, LEN);
+                uint h = Le32(p, 0) * 0x9E3779B1u ^ Le32(p, 4) * 0x85EBCA6Bu ^ Le32(p, 8) * 0xC2B2AE35u ^ Le32(p, 12) * 0x27D4EB2Fu;
+                ref uint q = ref last[h >> 16];
+                if (i >= a && q != 0 && p.SequenceEqual(new ReadOnlySpan<byte>(s + from + q - 1, LEN)))
+                {
+                    ulong t = 0;
+                    for (long k = Math.Max(i, done); k < i + LEN; k++) t += _each[k - a];
+                    if (i > done || done == a) t -= Math.Min(t, TOKEN);
+                    sum += t;
+                    done = i + LEN;
+                }
+                q = (uint)(i - from) + 1;
+            }
+            return sum;
         }
     }
 
@@ -238,6 +267,11 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
                             if (img < best - best / 200) { best = img; par = w; W = w; }
                             if (st < best - best / 200) { best = st; kind = SEG_STEREO; par = ph; }
                         }
+                    }
+                    if (sound && !hinted && best < L - L / 32)
+                    {
+                        ulong t = l.Repeated(p, a, end);
+                        if (t > raw / 8) L -= t;            /* less: the plain background of a picture */
                     }
                     if (!(best < L - L / 32 && best < raw - raw / 100))
                     {

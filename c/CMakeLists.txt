@@ -79,7 +79,7 @@ if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}" OR IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDE
   set(SCHEAT_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
   set(SCHEAT_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
 else() # relative to the file itself, so that the directory can be moved
-  file(RELATIVE_PATH up "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+  string(REGEX REPLACE "[^/]+" ".." up "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
   set(SCHEAT_PC_PREFIX "\${pcfiledir}/${up}")
   set(SCHEAT_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
   set(SCHEAT_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")

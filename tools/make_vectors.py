@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "testdata"
 LEVELS = (0, 1, 2, 3, 4, 5, 6, 7, 9)
-SOME = {"memory.gz": (2, 7), "memory.jpg": (3,)}      # large content: only a few levels, to save time
+SOME = {"memory.gz": (2, 7), "memory.jpg": (3,), "copies.gz": (5, 7)}      # large content: only a few levels, to save time
 M = (1 << 64) - 1
 
 def xxh64(b):

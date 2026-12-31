@@ -199,11 +199,25 @@ static void test_vectors(void) {
         }
         free(b.b);
     }
+    /* archives of earlier versions must stay readable */
+    static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7" };
+    for (size_t i = 0; i < sizeof old / sizeof *old; i += 2) {
+        char name[80];
+        snprintf(name, sizeof name, "%s.%s.scheat", old[i], old[i + 1]);
+        Blob a = load("old", name), b = load("samples", old[i]);
+        uint8_t *d;
+        size_t dn;
+        const int r = scheat_decompress_alloc(&d, &dn, a.b, a.n, NULL);
+        CHECK(!r && dn == b.n && !memcmp(d, b.b, dn), "old/%s: %s", name, scheat_strerror(r));
+        if (!r) scheat_free(d);
+        free(a.b);
+        free(b.b);
+    }
 }
 
 /* Damaged archives must be refused - never crash, hang or return wrong data */
 static void test_damage(void) {
-    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml" };
+    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "copies.gz" };
     int undetected = 0;
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         Blob b = load("samples", names[k]);

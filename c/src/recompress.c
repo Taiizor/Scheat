@@ -205,14 +205,24 @@ static int zlib_header_at(const u8 *h) { return (h[0] & 15) == 8 && h[0] >> 4 < 
 
 /* Failed attempts are normal, but crafted data must not make them quadratic: after
  * a budget proportional to the input is used up, only the streams found so far count. */
-static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
+static void scan(Env *e, const u8 *b, size_t n, const Ranges *where, size_t max_out, Streams *st) {
+    const Range all = { 0, n }, *part = where->r ? where->r : &all, *stop = part + (where->r ? where->n : 1);
     Df *d = df_new(e);
     DfParsed P;
     memset(&P, 0, sizeof P);
     size_t total = 0, ihdr = 0, gif_w = 0, b64_from = 0;
     i64 budget = (i64)n * 8 + (64 << 20);
     int gif_lace = 0;
-    for (size_t i = 0; i + 8 < n && total < max_out && budget > 0;) {
+    /* most bytes cannot start anything. 1: may start a stream, 2: a base64 character */
+    u8 first[256];
+    for (int k = 0; k < 256; k++) first[k] = (u8)(((k & 15) == 8 && k < 128) || strchr("\x89GP\x1f\xff,", k ? k : 1) != NULL) | (u8)((b64val((u8)k) >= 0) << 1);
+    for (size_t i = part->a; i + 8 < n && total < max_out && budget > 0;) {
+        while (i >= part->end) {
+            if (++part == stop) goto done;
+            if (i < part->a) i = part->a;
+        }
+        if (i + 8 >= n) break;
+        if (!(first[b[i]] & 1) && b[i + 4] != 'I' && (!(first[b[i]] & 2) || i < b64_from || (i && first[b[i - 1]] & 2))) { i++; continue; }
         Stream s;
         memset(&s, 0, sizeof s);
         size_t q = 0;                       /* start of a deflate stream */
@@ -319,6 +329,7 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
         total += s.n;
         i = s.org + s.orglen;
     }
+done:
     df_parsed_free(e, &P);
     sch_free(e, d);
 }
@@ -566,9 +577,9 @@ static int layer_is_exact(Env *e, int threads, const u8 *b, size_t n, const Buf 
     return same;
 }
 
-int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h, u64 *max_scratch) {
+int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h, Ranges *fresh, u64 *max_scratch) {
     Streams st = { NULL, 0, 0 };
-    scan(e, b, n, max_out, &st);
+    scan(e, b, n, fresh, max_out, &st);
     if (!st.n) return 0;
     size_t sum = 0;
     for (size_t i = 0; i < st.n; i++) {
@@ -605,11 +616,15 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
     size_t at = 0;
     for (size_t i = 0; i < k; i++) ed[i] = (Edit){ st.s[i].org, st.s[i].orglen, st.s[i].n };
     hints_remap(h, ed, k);
+    sch_free(e, fresh->r);
+    fresh->r = sch_alloc_raw(e, k * sizeof *fresh->r);
+    fresh->n = k;
     for (size_t i = 0; i < k; i++) {
         const Stream *s = &st.s[i];
         buf_put(out, b + at, s->org - at);
         const size_t o = out->n;
         buf_put(out, s->raw, s->n);
+        fresh->r[i] = (Range){ o, out->n };
         at = s->org + s->orglen;
         if (s->row) hint_pixels(e, h, o + s->n / ((size_t)s->row + 1), out->n, s->row, s->bpp);
         else if (s->hrow) hint_pixels(e, h, o, out->n, s->hrow, s->hbpp);

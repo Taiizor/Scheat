@@ -24,7 +24,7 @@ find_package(Threads REQUIRED)
 
 add_library(scheat
   src/analyse.c src/common.c src/deflate.c src/filters.c src/frame.c src/gif.c src/jpeg.c
-  src/lz.c src/media.c src/mix.c src/recompress.c src/sampled.c src/thread.c)
+  src/lz.c src/media.c src/mix.c src/recompress.c src/sampled.c src/split.c src/thread.c)
 add_library(Scheat::scheat ALIAS scheat)
 target_include_directories(scheat PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                                          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)

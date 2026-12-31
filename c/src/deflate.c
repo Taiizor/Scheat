@@ -166,6 +166,8 @@ static size_t zlib_header(BitW *w, const u8 *ll, int lm, const u8 *dl, int dm) {
 struct Df {
     Env *e;
     u16 hdr_t[1 << TBITS], lit_t[1 << TBITS], dist_t[1 << TBITS];
+    u16 fixlit_t[1 << TBITS], fixdist_t[1 << TBITS];        /* for the fixed code, built once: random data often asks for it */
+    int fixed;
     /* predictor: zlib's hash chains. Positions are offset by `base`, so that
      * entries of earlier streams expire without clearing the tables. */
     u32 head[1 << 16], prev[1 << 15];
@@ -231,13 +233,21 @@ int df_parse(Df *d, DfParsed *P, const u8 *b, size_t n, size_t max_raw) {
             k.stored = l;
         } else {
             u8 ll[288], dl[32];
+            const u16 *lit = d->lit_t, *dist = d->dist_t;
             k.hbit = r.pos;
-            if (k.type == 1) fixed_lens(ll, dl);
-            else if (!read_header(d, &r, ll, dl)) return 0;
+            if (k.type == 1) {
+                if (!d->fixed) {
+                    fixed_lens(ll, dl);
+                    huff_table(d->fixlit_t, ll, 288);
+                    huff_table(d->fixdist_t, dl, 32);
+                    d->fixed = 1;
+                }
+                lit = d->fixlit_t;
+                dist = d->fixdist_t;
+            } else if (!read_header(d, &r, ll, dl) || !huff_table(d->lit_t, ll, 288) || !huff_table(d->dist_t, dl, 32)) return 0;
             k.hlen = r.pos - k.hbit;
-            if (!huff_table(d->lit_t, ll, 288) || !huff_table(d->dist_t, dl, 32)) return 0;
             for (;;) {
-                u32 x = d->lit_t[br_peek(&r, TBITS)];
+                u32 x = lit[br_peek(&r, TBITS)];
                 if (!x) return 0;
                 r.pos += x & 15;
                 const u32 s = x >> 4;
@@ -248,7 +258,7 @@ int df_parse(Df *d, DfParsed *P, const u8 *b, size_t n, size_t max_raw) {
                 if (s < 256) { P->raw[P->n++] = (u8)s; P->tok[P->nt++] = 0; }
                 else {
                     const u32 l = LBASE[s - 257] + br_get(&r, LEXT[s - 257]);
-                    x = d->dist_t[br_peek(&r, TBITS)];
+                    x = dist[br_peek(&r, TBITS)];
                     if (!x || x >> 4 > 29) return 0;
                     r.pos += x & 15;
                     const u32 dd = DBASE[x >> 4] + br_get(&r, DEXT[x >> 4]);

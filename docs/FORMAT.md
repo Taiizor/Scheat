@@ -23,7 +23,7 @@ of input, depending on the level.
 |---|---|---|
 | magic | 4 bytes | `53 43 48 54` (`SCHT`) |
 | version, level | u8 | high nibble: format version (1); low nibble: level 0-9, informative |
-| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; others must be 0 |
+| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; bit 2: has layers with ids 4 or 5 (since Scheat 1.2); others must be 0 |
 | content size | varint | at most 2^30 |
 | body size | varint | bytes after the header, checksum included |
 | memory | varint | MiB a single-threaded decoder needs, rounded up (see below) |
@@ -158,14 +158,57 @@ The layer can occur several times, for example for a PNG inside a ZIP inside a g
 
 Relative call targets in executables are made absolute. Side information: varint count,
 then per region varint gap since the previous region's end and varint
-`length << 2 | architecture` (1: x86, 2: ARM64). See `x86()` and `arm64()` in
-`filters.c`.
+`length << 2 | architecture` (1: x86, 2: ARM64). See `x86_inverse()` and `arm64()` in
+`filters.c`. Since Scheat 1.2, encoders use layer 4 for x86 and this one for ARM64 only.
 
 ### 4.3 Long repeats (id 3)
 
 Copies of at least 2048 bytes are removed. Side information: varint count, then per
 copy: varint number of bytes to take from the input first, varint length - 2048, varint
 distance (at least the length).
+
+### 4.4 Machine code (id 4)
+
+For x86 code in 32 and 64 bits. The addresses in calls, jumps and data accesses are made absolute and
+moved out of the code into three streams. Side information:
+
+```
+varint  number of regions
+        per region:
+          varint  gap since the end of the previous region, in blocks of 4096 bytes
+          varint  length in blocks * 2 + 1 if the code is 64-bit
+varint  number of addresses in stream 0 (calls), 1 (jumps), 2 (data)
+bytes   arithmetic coder stream with one decision per place where an address may follow
+```
+
+The data is: everything but the addresses, zero bytes up to a multiple of 4, then the three streams
+of 32-bit big-endian numbers. A region starts at a multiple of 4096 of the original data; the last one
+may be cut off by its end.
+
+To undo it, copy bytes one after the other. Inside a region, look at every copied byte `x` that has at
+least 4 bytes of the region behind it, and at the two bytes `q`, `p` of the restored data before it (0
+before the start of the data). The first line that fits decides:
+
+| Condition | Stream | Context of the decision |
+|---|---|---|
+| `x = e8` | 0 | `p` |
+| `x = e9` | 1 | 256 |
+| `p = 0f`, `x = 80..8f` | 1 | 257 |
+| 64-bit region, `x & c7 = 05`, `p` in list A, or `q = 0f` and `p` in list B | 2 | 258 + `p` |
+
+- List A: `03 0b 23 2b 33 38 39 3a 3b 63 80 81 83 85 88 89 8a 8b 8d c6 c7 f6 ff`
+- List B: `10 11 12 16 28 29 2e 2f 54 57 58 59 5c 5e 6e 6f 7f af b1 b6 b7 be bf c1 ef`
+
+If a line fits, decode one adaptive bit with that context. If it is 1, take the next number of the
+stream, subtract the position in the original data right behind the address (modulo 2^32), and write the
+result as 4 little-endian bytes; the next byte examined is the one after them.
+
+### 4.5 Copies (id 5)
+
+Like id 3, with shorter copies and compact side information: a varint with the number of copies, then
+an arithmetic coder stream. For each copy: the gap (`rc_num`), `(length - 256) / 4` (`rc_num`), one
+adaptive bit that tells whether the distance is the same as that of the previous copy (0 for the first),
+and if not, the distance (`rc_num`). Gap, length and distance have adaptive models of their own.
 
 ## 5. Arithmetic coder
 
@@ -233,7 +276,14 @@ decoder lose track. The content check detects such a mistake.
 
 ## 10. Compatibility
 
-The version nibble changes when old decoders could misread new files. Within version 1
-every encoder must produce files that every version 1 decoder can read. Encoders are free
-to make different decisions; the encoders in this repository nevertheless produce
-identical output, which the test vectors verify.
+The version nibble changes when old decoders could misread new files. Additions that old
+decoders do not know set a flag bit, and only in frames that use them:
+
+| Flag | Needed since | Meaning |
+|---|---|---|
+| bit 2 | Scheat 1.2 | layers 4 and 5; typically archives with programs or with large binary data |
+
+Older versions refuse such a frame and say that it was written by a newer version. Every
+decoder must read all files of older versions. Encoders are free to make different decisions;
+the encoders in this repository nevertheless produce identical output, which the test vectors
+verify.

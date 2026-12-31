@@ -10,10 +10,13 @@
 #define FORMAT_VERSION 1u
 #define F_ARCHIVE 1u
 #define F_STORED 2u
+#define F_LAYERS 4u                             /* has layers that versions before 1.2 do not know */
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
 #define T_MAX ((u64)1 << 21)                    /* small inputs that expand a lot are only slow, not interesting */
+#define GROUP(L) ((L)->group >> 8)              /* several groups in small inputs, too */
 #else
 #define T_MAX ((u64)1 << 31)                    /* transformed data of one frame */
+#define GROUP(L) ((L)->group)
 #endif
 #define SIG_GROUP (1u << 20)
 #define MAX_GROUPS 256u
@@ -33,9 +36,9 @@ static const Level LEVELS[10] = {
     { CODEC_LZ,        2,  0,  1,  0,  1,  4u << 20,  64,  (size_t)64 << 20 },
     { CODEC_LZ,        3,  0,  1,  1,  1,  8u << 20,  64,  (size_t)64 << 20 },
     { CODEC_LZ,        4,  0,  1,  1,  1,  8u << 20,  64,  (size_t)64 << 20 },
-    { CODEC_LZ,        5,  0,  1,  1,  1,  16u << 20, 64,  (size_t)128 << 20 },
-    { CODEC_LITE,      0,  18, 1,  1,  1,  1u << 19,  16,  (size_t)128 << 20 },
-    { CODEC_FULL,      0,  18, 1,  1,  1,  1u << 19,  16,  (size_t)128 << 20 },
+    { CODEC_LZ,        5,  0,  1,  1,  1,  16u << 20, 64,  (size_t)256 << 20 },
+    { CODEC_LITE,      0,  18, 1,  1,  1,  1u << 19,  32,  (size_t)256 << 20 },
+    { CODEC_FULL,      0,  18, 1,  1,  1,  1u << 19,  32,  (size_t)256 << 20 },
     { CODEC_FULL,      0,  19, 1,  1,  1,  4u << 20,  8,   (size_t)256 << 20 },
     { CODEC_MAX,       0,  20, 1,  1,  1,  1u << 30,  1,   (size_t)512 << 20 },
 };
@@ -203,7 +206,7 @@ static int get_header(const u8 *b, size_t n, Header *h) {
     if (p + 2 > n) return SCHEAT_ERROR_TRUNCATED;
     const u64 x = sch_xxh64(b, p, 0);
     if (!CHECKSUM_OK(b[p] == (x & 255) && b[p + 1] == (x >> 8 & 255))) return SCHEAT_ERROR_CORRUPT;
-    if (h->flags & ~(int)(F_ARCHIVE | F_STORED)) return SCHEAT_ERROR_VERSION; /* features we do not know */
+    if (h->flags & ~(int)(F_ARCHIVE | F_STORED | F_LAYERS)) return SCHEAT_ERROR_VERSION; /* features we do not know */
     if (h->level > 9 || v[0] > SCHEAT_FRAME_MAX || v[2] > MEMORY_MAX) return SCHEAT_ERROR_CORRUPT;
     h->content = v[0];
     h->body = v[1];
@@ -237,6 +240,16 @@ static u64 plan_memory(const Plan *p, u64 content, const Layer *l, int nl, u64 s
     return content + max_u64(m, stage + scratch);
 }
 
+/* Groups for that many bytes of general data */
+static size_t group_count(const Level *L, size_t bytes) {
+    size_t G = bytes / GROUP(L);
+    if (G > L->max_groups) G = L->max_groups;
+    if (L->codec != CODEC_LZ && G > 4) { /* 8 MB each; a multiple of 4 keeps 2 or 4 threads busy to the end */
+        const size_t k = bytes >> 23 & ~(size_t)3;
+        if (G > k) G = k < 4 ? 4 : k;
+    }
+    return G ? G : 1;
+}
 static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params *prm, int flags, Buf *out) {
     const Level *L = &LEVELS[prm->level];
     const int threads = prm->threads;
@@ -250,13 +263,14 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     size_t cn = n;
     int owned = 0;
     u64 scratch = 0;
+    Ranges fresh = { NULL, 0 };
     /* the decoder refuses anything larger */
     const u64 cap = min_u64(T_MAX, (u64)n * 64 + (64u << 20) + SEG);
 #define PUSH(ID) do { layer[nl].id = (ID); layer[nl].org = cn; layer[nl].side = side.b; layer[nl].sn = side.n; nl++; } while (0)
     if (L->recompress && !prm->no_recompress)
         for (int depth = 0; depth < 3 && cn < cap; depth++) {
             Buf t = { NULL, 0, 0, 0, e }, side = { NULL, 0, 0, 0, e };
-            if (!recompress_forward(e, threads, cur, cn, (size_t)min_u64(1u << 30, cap - cn), &t, &side, &hints, &scratch)) break;
+            if (!recompress_forward(e, threads, cur, cn, (size_t)min_u64(1u << 30, cap - cn), &t, &side, &hints, &fresh, &scratch)) break;
             PUSH(LAYER_RECOMPRESS);
             if (owned) sch_free(e, cur);
             cur = t.b;
@@ -269,10 +283,13 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
         u8 *t = branch_forward(e, cur, cn, owned, &side);
         if (t) { PUSH(LAYER_BRANCH); cur = t; owned = 1; }
     }
-    if (L->dedup) {
+    for (int k = 0; k < 2 && L->dedup; k++) { /* machine code; long repeats */
         Buf t = { NULL, 0, 0, 0, e }, side = { NULL, 0, 0, 0, e };
-        if (dedup_forward(e, cur, cn, &t, &side, &hints)) {
-            PUSH(LAYER_DEDUP);
+        const int id = k ? dedup_forward(e, cur, cn, group_count(L, cn), &t, &side, &hints)
+                         : split_forward(e, threads, cur, cn, &t, &side, &hints) ? LAYER_SPLIT : 0;
+        if (id) {
+            PUSH(id);
+            if (id >= LAYER_SPLIT) flags |= F_LAYERS;
             if (owned) sch_free(e, cur);
             cur = t.b;
             cn = t.n;
@@ -296,10 +313,8 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     list_segments(e, p);
 
     /* 3. groups that can be coded in parallel */
-    size_t G = p->bytes[SEG_GEN] / L->group;
-    if (G > L->max_groups) G = L->max_groups;
-    if (L->codec != CODEC_LZ && G > 4 && G > p->bytes[SEG_GEN] >> 23) G = p->bytes[SEG_GEN] >> 23 < 4 ? 4 : p->bytes[SEG_GEN] >> 23;
-    p->groups[SEG_GEN] = p->cnt[SEG_GEN] ? (u32)(G ? G : 1) : 0;
+    const size_t G = group_count(L, p->bytes[SEG_GEN]);
+    p->groups[SEG_GEN] = p->cnt[SEG_GEN] ? (u32)G : 0;
     if (L->codec != CODEC_LZ && G > 1) { /* learn once, then fork: a twelfth of the data, 256 KB to 2 MB */
         const size_t w = p->cnt[SEG_GEN] / 12;
         p->warm = (u32)(w < 8 ? 8 : w > 64 ? 64 : w);
@@ -332,7 +347,7 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     u64 total = b.n + p->bytes[SEG_RAW] + 8;
     for (int i = 0; i < nl; i++) total += layer[i].sn;
     for (int i = 0; i < p->njob; i++) total += p->job[i].c.out.n;
-    if (total >= (u64)n + 8) { store_frame(src, n, prm->level, flags, out); return; }
+    if (total >= (u64)n + 8) { store_frame(src, n, prm->level, flags & ~(int)F_LAYERS, out); return; }
     const Header h = { prm->level, flags, n, total, (plan_memory(p, n, layer, nl, scratch) + (1u << 20) - 1) >> 20, 0 };
     buf_need(out, (size_t)total + SCHEAT_HEADER_MAX);
     put_header(out, &h);
@@ -360,7 +375,7 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
     for (int i = 0; i < nl; i++) {
         layer[i].id = (int)rd_u8(&r);
         const u64 org = rd_varint(&r), sn = rd_varint(&r);
-        if (layer[i].id < LAYER_RECOMPRESS || layer[i].id > LAYER_DEDUP) CORRUPT(e);
+        if (layer[i].id < LAYER_RECOMPRESS || layer[i].id > (h->flags & F_LAYERS ? LAYER_COPIES : LAYER_DEDUP)) CORRUPT(e);
         if (org > T_MAX || org > cap || sn > n || (i == 0 && org != content)) CORRUPT(e);
         layer[i].org = (size_t)org;
         layer[i].sn = (size_t)sn;
@@ -434,7 +449,8 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
             continue;
         }
         u8 *o = i ? sch_alloc_raw(e, org + 1) : dst;
-        if (layer[i].id == LAYER_DEDUP) dedup_inverse(e, t, cn, layer[i].side, layer[i].sn, o, org);
+        if (layer[i].id == LAYER_DEDUP || layer[i].id == LAYER_COPIES) dedup_inverse(e, t, cn, layer[i].side, layer[i].sn, o, org, layer[i].id);
+        else if (layer[i].id == LAYER_SPLIT) split_inverse(e, t, cn, layer[i].side, layer[i].sn, o, org);
         else recompress_inverse(e, threads, t, cn, layer[i].side, layer[i].sn, o, org, scratch);
         sch_free(e, t);
         t = o;

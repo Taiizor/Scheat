@@ -4,5 +4,6 @@
 # test data must arrive byte for byte
 testdata/samples/** -text linguist-generated
 testdata/extra/** -text linguist-generated
+testdata/old/*.scheat -text linguist-generated
 testdata/vectors/*.scheat -text linguist-generated
 *.scheat binary

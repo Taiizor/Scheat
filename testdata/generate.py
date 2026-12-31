@@ -214,6 +214,36 @@ def memory_jpeg():
     return im.getvalue()
 save("memory.jpg", memory_jpeg())
 
+def machine_code(blocks, wide):
+    """Pseudo x86 code with every kind of address the machine code layer knows, and a few it must leave alone."""
+    code, size = bytearray(), blocks * 4096
+    calls = [R.randrange(0, 1 << 20) for _ in range(60)]
+    data = [R.randrange(1 << 20, 1 << 21) for _ in range(90)]
+    rel = lambda target, skip: struct.pack("<i", target - (len(code) + skip))
+    while len(code) < size:
+        k = R.randrange(12)
+        if k < 4: code += b"\xe8" + rel(R.choice(calls), 5)
+        elif k == 4: code += b"\xe9" + rel(R.choice(calls), 5)
+        elif k == 5: code += bytes([0x0F, R.randrange(0x80, 0x90)]) + rel(len(code) + R.randrange(-900, 900), 6)
+        elif k == 6: code += R.choice([b"\xe8\0\0\0\0", b"\xe8\xfc\xff\xff\xff", b"\xe8" + R.randbytes(4)])  # left to the linker; not a call
+        elif wide and k < 9: code += R.choice([b"\x48\x8b", b"\x48\x8d", b"\x4c\x89", b"\x48\x83", b"\xff"]) + bytes([5 + 8 * R.randrange(8)]) + rel(R.choice(data), 7)
+        elif wide and k == 9: code += bytes([0x0F, R.choice([0x10, 0x28, 0xB6, 0xAF, 0x05])]) + bytes([5 + 8 * R.randrange(8)]) + rel(R.choice(data), 7)
+        else: code += R.choice([b"\x55\x48\x89\xe5", b"\x48\x8b\x45\xf8", b"\x48\x89\xc7", b"\xc3\x90"] if wide else [b"\x55\x89\xe5", b"\x8b\x45\xf8", b"\x83\xec\x10", b"\xc3\x90"])
+    return bytes(code[:size])
+# code in 32 and 64 bits, data in between, and an end in the middle of a block
+save("machine.bin", text[:4096] + machine_code(5, False) + text[4096:16384] + machine_code(6, True) + machine_code(1, True)[:2500])
+
+def copies_gz():
+    """1.4 MB made of a few pieces in random order, each a little different: copies of a few hundred bytes."""
+    pieces = [bytearray(R.randrange(256) if R.random() < 0.3 else R.randrange(8) for _ in range(R.randrange(300, 1500))) for _ in range(9)]
+    out = bytearray()
+    while len(out) < 1400000:
+        p = bytearray(R.choice(pieces))
+        p[R.randrange(len(p))] ^= 1 + R.randrange(255)
+        out += p
+    return gzip.compress(bytes(out), 9, mtime=0)
+save("copies.gz", copies_gz())
+
 # not part of the vectors: expands enormously, twice. The encoder must stay within the decoder's limits.
 extra = OUT.parent / "extra"
 extra.mkdir(exist_ok=True)

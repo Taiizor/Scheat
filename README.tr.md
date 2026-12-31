@@ -17,6 +17,12 @@ dosyaların içi zaten sıkışıktır. Scheat onları açar, gerçek içerikler
 aynısını** geri kurar.
 
 <!-- bench:summary -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everyday-dark.svg">
+  <img src="docs/images/everyday-light.svg" alt="Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi">
+</picture>
+
+Geliştirme sırasında hiç kullanılmamış 86 açık dosyada (127 MB) `scheat -9`, diğer 13 programın en iyisinden (`zpaq -m5`) **%10 daha az yer** kaplıyor. İkisinden de yaklaşık 70 kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden (`7z LZMA2 ultra`) %6 daha az yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **İçine baktığı türler:** ZIP ve ZIP tabanlı her şey (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF,
@@ -72,6 +78,20 @@ Girdi dosyaları asla silinmez, `--force` verilmedikçe hiçbir şeyin üzerine 
 ### Hangi düzey?
 
 <!-- bench:levels -->
+| Düzey | Ne için? | Boyut | Sıkıştırma | Açma | Bellek |
+|:-:|:--|--:|--:|--:|--:|
+| 0 | yalnız saklama; sağlama değeri ve klasör desteğiyle | %100.0 | 323 | 396 | 31 MiB |
+| 1 | en hızlısı; dosyaların içine bakmaz | %34.7 | 11.3 | 23 | 40 MiB |
+| 2 | hızlı, dosyaların içine bakar | %31.3 | 6.4 | 28 | 52 MiB |
+| 3 | günlük yedekler | %29.7 | 3.2 | 30 | 78 MiB |
+| 4 | biraz daha küçük | %26.5 | 1.6 | 28 | 118 MiB |
+| 5 | **varsayılan**: xz ve 7-Zip'ten küçük, hızlı açılır | %25.8 | 1.3 | 29 | 119 MiB |
+| 6 | süresi kısıtlı arşivler | %21.6 | 0.8 | 0.7 | 274 MiB |
+| 7 | arşivler | %20.8 | 0.5 | 0.5 | 387 MiB |
+| 8 | uzun süreli arşivler | %20.4 | 0.5 | 0.5 | 682 MiB |
+| 9 | en küçük sonuç, sabır ister | %19.8 | 0.4 | 0.4 | 882 MiB |
+
+Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; `dickens`, `ooffice`, `osdb`, `xml` dosyalarında (31.78 MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: %26.9, 1.6, 50. 1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır.
 <!-- /bench:levels -->
 
 Açmak da yaklaşık sıkıştırmak kadar bellek ister. İş parçacığı sayısı sonucu hiçbir zaman değiştirmez.

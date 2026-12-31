@@ -32,7 +32,8 @@ def write(r, programs, path):
     # ---------------- everyday files
     n = sum(files[f] for f in every)
     w(f"## Everyday files\n\n{len(every)} public files, {mb(n)} MB, listed in [`bench/corpus.txt`](../bench/corpus.txt). "
-      "**None of them was used while Scheat was developed or tuned.** Every file is compressed on its own. The table shows the compressed size in percent of the original (smaller is better).\n")
+      "**None of them was used while Scheat was developed or tuned.** The selection is our own, though: it contains many of the "
+      "file types that Scheat was made for. Every file is compressed on its own. The table shows the compressed size in percent of the original (smaller is better).\n")
     cols = ["zstd -19", "brotli -11", "xz -9e", "7z PPMd ultra", "rar -m5", "zpaq -m5", "scheat -5", "scheat -7", "scheat -9"]
     rows = []
     for cat, title in CATEGORIES:
@@ -50,7 +51,7 @@ def write(r, programs, path):
     # ---------------- Silesia
     n = sum(files[f] for f in silesia)
     w(f"\n## Silesia corpus\n\nThe usual reference set for general purpose compressors: 12 files, {mb(n)} MB. Total compressed size, every file on its own.\n")
-    w("> Four of these files (`nci`, `webster`, `samba`, `ooffice`) influenced design decisions in Scheat, so expect it to look slightly better here than on unknown data. "
+    w("> Seven of these files (`dickens`, `nci`, `ooffice`, `osdb`, `samba`, `webster`, `xml`) influenced design decisions in Scheat, so expect it to look slightly better here than on unknown data. "
       "The table above does not have this problem.\n")
     rows = sorted(([p, total(p, silesia)] for p in RIVALS + OURS), key=lambda x: x[1])
     w(table(["Program", "Bytes", "% of original"], [[f"**{p}**" if p.startswith("scheat") else p, f"{b:,}", f"{100 * b / n:.2f}"] for p, b in rows]))
@@ -92,9 +93,14 @@ def write(r, programs, path):
     if rows:
         w("\nAll files that another program compresses better than level 9:\n")
         w(table(["File", "Original", "scheat -9", "Best other", "Program", "Scheat is larger by"], rows))
-    w("""
-Also keep in mind:
-
+    w("\nAlso keep in mind:\n")
+    if all(p in speed for p in ("scheat -1", "zstd -3", "scheat -3", "zstd -19")):
+        def at(p):
+            x = speed[p]
+            return f"{100 * sum(sizes[p][f] for f in x['set'].split(',')) / x['bytes']:.1f} % at {x['compress']:.0f} MB/s and {x['decompress']:.0f} MB/s back"
+        w(f"- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches {at('scheat -1')}, `zstd -3` {at('zstd -3')}. "
+          "Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.")
+    w("""\
 - **Decompression at levels 6-9 takes as long as compression.** That is inherent to context mixing. Archives that are read often should use
   level 5 or below.
 - **MP3, MP4, AAC, WebP and other modern media** cannot be reduced noticeably; Scheat stores them almost unchanged.
@@ -133,20 +139,21 @@ TEXT = {
     "en": {
         "alt": "Chart: compressed size of everyday files, scheat -9 next to the best other program",
         "summary": "On {n} public files ({mb} MB) that were never used during development, `scheat -9` needs **{d9} space** than the best of "
-                   "{rivals} other programs ({best}), and the default level 5 needs {d5}. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)",
+                   "{rivals} other programs ({best}). The default level 5, which unpacks about {faster} times as fast as either, needs {d5} than the best of the rest "
+                   "({rest}). [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)",
         "less": "{:.0f} % less", "more": "{:.0f} % more",
         "head": ["Level", "Good for", "Size", "Compress", "Decompress", "Memory"],
-        "use": ["storing, with checksum and directory", "very quick, never looks inside files", "quick, looks inside files", "daily backups", "a bit smaller",
+        "use": ["storing, with checksum and directory", "the fastest; never looks inside files", "fast, looks inside files", "daily backups", "a bit smaller",
                 "**default**: smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget", "archives", "long-term archives", "the smallest result, patience required"],
         "note": "Size in percent of the original, MB/s with one thread, for {files} ({mb} MB) on a virtual server; for comparison, `xz -9e`: {xz}. Levels 1-5 include "
                 "decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads."},
     "tr": {
         "alt": "Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi",
-        "summary": "Geliştirme sırasında hiç kullanılmamış {n} açık dosyada ({mb} MB) `scheat -9`, diğer {rivals} programın en iyisinden ({best}) **{d9} yer** kaplıyor; "
-                   "varsayılan 5. düzey ise {d5}. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)",
+        "summary": "Geliştirme sırasında hiç kullanılmamış {n} açık dosyada ({mb} MB) `scheat -9`, diğer {rivals} programın en iyisinden ({best}) **{d9} yer** kaplıyor. "
+                   "İkisinden de yaklaşık {faster} kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden ({rest}) {d5} yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)",
         "less": "%{:.0f} daha az", "more": "%{:.0f} daha çok",
         "head": ["Düzey", "Ne için?", "Boyut", "Sıkıştırma", "Açma", "Bellek"],
-        "use": ["yalnız saklama; sağlama değeri ve klasör desteğiyle", "çok hızlı, dosyaların içine bakmaz", "hızlı, dosyaların içine bakar", "günlük yedekler", "biraz daha küçük",
+        "use": ["yalnız saklama; sağlama değeri ve klasör desteğiyle", "en hızlısı; dosyaların içine bakmaz", "hızlı, dosyaların içine bakar", "günlük yedekler", "biraz daha küçük",
                 "**varsayılan**: xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
         "note": "Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; {files} dosyalarında ({mb} MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: {xz}. "
                 "1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır."}}
@@ -156,13 +163,14 @@ def readme(r, path, lang):
     t, files, sizes, speed = TEXT[lang], r["files"], r["sizes"], r["speed"]
     every = [f for f in files if f.startswith("everyday/")]
     total = lambda p: sum(sizes[p][f] for f in every)
-    best = min(RIVALS, key=total)
-    def versus(p):
-        d = 100 - 100 * total(p) / total(best)
+    best, rest = sorted(RIVALS, key=total)[:2]
+    def versus(p, q):
+        d = 100 - 100 * total(p) / total(q)
         return t["less" if d >= 0 else "more"].format(abs(d))
+    faster = round(speed["scheat -5"]["decompress"] / max(speed[p]["decompress"] for p in ("scheat -9", best)) / 10) * 10 if speed else 0
     summary = ('<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everyday-dark.svg">\n'
                f'  <img src="docs/images/everyday-light.svg" alt="{t["alt"]}">\n</picture>\n\n'
-               + t["summary"].format(n=len(every), mb=f"{sum(files[f] for f in every) / 1e6:.0f}", d9=versus("scheat -9"), d5=versus("scheat -5"),
+               + t["summary"].format(n=len(every), mb=f"{sum(files[f] for f in every) / 1e6:.0f}", d9=versus("scheat -9", best), d5=versus("scheat -5", rest), rest=f"`{rest}`", faster=faster,
                                      rivals=len(RIVALS), best=f"`{best}`"))
     parts = {"summary": summary}
     if all(p in speed for p in OURS):

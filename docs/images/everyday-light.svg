@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 648" width="760" height="648" role="img" aria-label="Compressed size in percent of the original">
+<rect width="760" height="648" rx="8" fill="#ffffff"/>
+<text x="24" y="34" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#191919">Compressed size in percent of the original</text>
+<text x="24" y="54" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#666666">86 public files not used during development; smaller is better</text>
+<rect x="24" y="68" width="10" height="10" rx="2" fill="#257de0"/><text x="40" y="77" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#191919">scheat -9</text>
+<rect x="115.4" y="68" width="10" height="10" rx="2" fill="#b3b3b3"/><text x="131.4" y="77" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" fill="#191919">best of 13 other programs, chosen per category</text>
+<path d="M218.0 92V602" stroke="#e6e6e6" stroke-width="1"/><text x="218.0" y="620" text-anchor="middle" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#666666">0 %</text>
+<path d="M338.5 92V602" stroke="#e6e6e6" stroke-width="1"/><text x="338.5" y="620" text-anchor="middle" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#666666">25 %</text>
+<path d="M459.0 92V602" stroke="#e6e6e6" stroke-width="1"/><text x="459.0" y="620" text-anchor="middle" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#666666">50 %</text>
+<path d="M579.5 92V602" stroke="#e6e6e6" stroke-width="1"/><text x="579.5" y="620" text-anchor="middle" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#666666">75 %</text>
+<path d="M700.0 92V602" stroke="#e6e6e6" stroke-width="1"/><text x="700.0" y="620" text-anchor="middle" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#666666">100 %</text>
+<text x="206" y="123.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Office (DOCX, XLSX, PPTX)</text>
+<path d="M218 104.0h214.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-214.6z" fill="#257de0"/>
+<text x="443.6" y="115.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">45</text>
+<path d="M218 120.0h379.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-379.6z" fill="#b3b3b3"/>
+<text x="608.6" y="131.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">80</text>
+<text x="206" y="169.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Old Office (DOC, XLS, PPT)</text>
+<path d="M218 150.0h226.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-226.4z" fill="#257de0"/>
+<text x="455.4" y="161.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">48</text>
+<path d="M218 166.0h246.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-246.6z" fill="#b3b3b3"/>
+<text x="475.6" y="177.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">52</text>
+<text x="206" y="215.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">PDF</text>
+<path d="M218 196.0h268.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-268.4z" fill="#257de0"/>
+<text x="497.4" y="207.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">57</text>
+<path d="M218 212.0h421.8a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-421.8z" fill="#b3b3b3"/>
+<text x="650.8" y="223.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">88</text>
+<text x="206" y="261.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">PNG</text>
+<path d="M218 242.0h395.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-395.0z" fill="#257de0"/>
+<text x="624.0" y="253.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">83</text>
+<path d="M218 258.0h446.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-446.4z" fill="#b3b3b3"/>
+<text x="675.4" y="269.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">93</text>
+<text x="206" y="307.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">JPEG photos</text>
+<path d="M218 288.0h350.1a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-350.1z" fill="#257de0"/>
+<text x="579.1" y="299.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">73</text>
+<path d="M218 304.0h450.3a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-450.3z" fill="#b3b3b3"/>
+<text x="679.3" y="315.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">94</text>
+<text x="206" y="353.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Source code (tar)</text>
+<path d="M218 334.0h51.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-51.4z" fill="#257de0"/>
+<text x="280.4" y="345.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">11</text>
+<path d="M218 350.0h56.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-56.7z" fill="#b3b3b3"/>
+<text x="285.7" y="361.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">13</text>
+<text x="206" y="399.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Programs</text>
+<path d="M218 380.0h114.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-114.7z" fill="#257de0"/>
+<text x="343.7" y="391.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">25</text>
+<path d="M218 396.0h125.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-125.4z" fill="#b3b3b3"/>
+<text x="354.4" y="407.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">27</text>
+<text x="206" y="445.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Log files</text>
+<path d="M218 426.0h18.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-18.7z" fill="#257de0"/>
+<text x="247.7" y="437.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">5</text>
+<path d="M218 442.0h22.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-22.0z" fill="#b3b3b3"/>
+<text x="251.0" y="453.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">5</text>
+<text x="206" y="491.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">CSV, JSON, SQLite, 3D models</text>
+<path d="M218 472.0h100.3a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-100.3z" fill="#257de0"/>
+<text x="329.3" y="483.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">22</text>
+<path d="M218 488.0h102.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-102.6z" fill="#b3b3b3"/>
+<text x="331.6" y="499.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">22</text>
+<text x="206" y="537.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">WAV speech</text>
+<path d="M218 518.0h155.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-155.7z" fill="#257de0"/>
+<text x="384.7" y="529.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">33</text>
+<path d="M218 534.0h196.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-196.6z" fill="#b3b3b3"/>
+<text x="425.6" y="545.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">42</text>
+<text x="206" y="583.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">MP3</text>
+<path d="M218 564.0h352.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-352.0z" fill="#257de0"/>
+<text x="581.0" y="575.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">74</text>
+<path d="M218 580.0h354.1a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-354.1z" fill="#b3b3b3"/>
+<text x="583.1" y="591.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">74</text>
+</svg>

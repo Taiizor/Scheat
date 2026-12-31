@@ -17,6 +17,12 @@ compressed inside. Scheat takes them apart, models their real content, and puts 
 **bit for bit** when you decompress.
 
 <!-- bench:summary -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everyday-dark.svg">
+  <img src="docs/images/everyday-light.svg" alt="Chart: compressed size of everyday files, scheat -9 next to the best other program">
+</picture>
+
+On 86 public files (127 MB) that were never used during development, `scheat -9` needs **10 % less space** than the best of 13 other programs (`zpaq -m5`). The default level 5, which unpacks about 70 times as fast as either, needs 6 % less than the best of the rest (`7z LZMA2 ultra`). [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **Looks inside** ZIP and everything built on it (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF, PNG,
@@ -70,6 +76,20 @@ Inputs are never deleted and nothing is overwritten without `--force`. See `sche
 ### Which level?
 
 <!-- bench:levels -->
+| Level | Good for | Size | Compress | Decompress | Memory |
+|:-:|:--|--:|--:|--:|--:|
+| 0 | storing, with checksum and directory | 100.0 % | 323 | 396 | 31 MiB |
+| 1 | the fastest; never looks inside files | 34.7 % | 11.3 | 23 | 40 MiB |
+| 2 | fast, looks inside files | 31.3 % | 6.4 | 28 | 52 MiB |
+| 3 | daily backups | 29.7 % | 3.2 | 30 | 78 MiB |
+| 4 | a bit smaller | 26.5 % | 1.6 | 28 | 118 MiB |
+| 5 | **default**: smaller than xz and 7-Zip, unpacks quickly | 25.8 % | 1.3 | 29 | 119 MiB |
+| 6 | archives on a smaller time budget | 21.6 % | 0.8 | 0.7 | 274 MiB |
+| 7 | archives | 20.8 % | 0.5 | 0.5 | 387 MiB |
+| 8 | long-term archives | 20.4 % | 0.5 | 0.5 | 682 MiB |
+| 9 | the smallest result, patience required | 19.8 % | 0.4 | 0.4 | 882 MiB |
+
+Size in percent of the original, MB/s with one thread, for `dickens`, `ooffice`, `osdb`, `xml` (31.78 MB) on a virtual server; for comparison, `xz -9e`: 26.9 %, 1.6, 50. Levels 1-5 include decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads.
 <!-- /bench:levels -->
 
 Decompression uses about as much memory as compression. The number of threads never changes the

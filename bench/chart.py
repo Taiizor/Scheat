@@ -12,7 +12,7 @@ def bar(x, y, w, h, fill):
 
 def draw(rows, path, title, note, names):
     """rows: (label, others' best %, Scheat's %)"""
-    left, right, top, band, h = 204, 60, 96, 46, 14
+    left, right, top, band, h = 218, 60, 96, 46, 14
     width, height = 760, top + band * len(rows) + 46
     scale = (width - left - right) / 100
     for theme, c in THEMES.items():

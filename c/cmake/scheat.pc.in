@@ -1,6 +1,6 @@
-prefix=@CMAKE_INSTALL_PREFIX@
-libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+prefix=@SCHEAT_PC_PREFIX@
+libdir=@SCHEAT_PC_LIBDIR@
+includedir=@SCHEAT_PC_INCLUDEDIR@
 
 Name: scheat
 Description: @PROJECT_DESCRIPTION@

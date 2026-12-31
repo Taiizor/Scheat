@@ -74,6 +74,16 @@ configure_package_config_file(cmake/scheat-config.cmake.in scheat-config.cmake I
 write_basic_package_version_file(scheat-config-version.cmake COMPATIBILITY SameMajorVersion)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/scheat-config.cmake ${CMAKE_CURRENT_BINARY_DIR}/scheat-config-version.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/scheat)
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}" OR IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(SCHEAT_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
+  set(SCHEAT_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+  set(SCHEAT_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
+else() # relative to the file itself, so that the directory can be moved
+  file(RELATIVE_PATH up "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+  set(SCHEAT_PC_PREFIX "\${pcfiledir}/${up}")
+  set(SCHEAT_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+  set(SCHEAT_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
 configure_file(cmake/scheat.pc.in scheat.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/scheat.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 

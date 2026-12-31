@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>Scheat</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Integer arithmetic wraps, exactly as in the C sources -->
+    <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>Scheat</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Taiizor</Authors>
+    <Copyright>Copyright (c) 2026 Taiizor</Copyright>
+    <Description>Lossless compression that looks inside your files: ZIP, Office, PDF, PNG, JPEG, GIF, text, tables, pictures and sound. Fully managed, no dependencies. Reads and writes the same .scheat files as the C, Rust and Go implementations, byte for byte.</Description>
+    <PackageTags>compression;decompression;lossless;lz77;context-mixing;recompression;pdf;zip;png;jpeg;scheat</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Taiizor/Scheat</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/Taiizor/Scheat</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <!-- Source Link. The repository uses SHA-256 object names, which the git tasks of the SDK cannot read, so the
+       commit comes from GitHub Actions instead. The symbols contain the sources as well. -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <EmbedAllSources>true</EmbedAllSources>
+    <RepositoryCommit Condition="'$(GITHUB_SHA)' != ''">$(GITHUB_SHA)</RepositoryCommit>
+    <RepositoryRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..'))</RepositoryRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <SourceRoot Include="$(RepositoryRoot)" Condition="'$(RepositoryCommit)' == ''" />
+    <SourceRoot Include="$(RepositoryRoot)" Condition="'$(RepositoryCommit)' != ''" SourceControl="git" RevisionId="$(RepositoryCommit)"
+                RepositoryUrl="$(RepositoryUrl)" SourceLinkUrl="https://raw.githubusercontent.com/Taiizor/Scheat/$(RepositoryCommit)/*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Scheat.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -53,8 +53,12 @@ static int match_bits(size_t bytes) {
     while (b < 22 && (size_t)1 << b < 2 * bytes) b++;
     return b;
 }
+/* The memory figure is part of the output, so it must not depend on the size of pointers:
+ * this is sizeof(Mix) on 64-bit systems. */
+#define MIX_SIZE 14445920u
+typedef char mix_size_is_enough[sizeof(Mix) <= MIX_SIZE ? 1 : -1];
 size_t mix_memory(size_t bytes, int full, int tab_bits) {
-    return sizeof(Mix) + table_buckets(bytes, tab_bits) * sizeof(Bucket) * (size_t)contexts(full) + ((size_t)4 << match_bits(bytes));
+    return MIX_SIZE + table_buckets(bytes, tab_bits) * sizeof(Bucket) * (size_t)contexts(full) + ((size_t)4 << match_bits(bytes));
 }
 
 static void set_tabs(Mix *m) {

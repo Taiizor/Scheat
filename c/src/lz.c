@@ -28,7 +28,8 @@ typedef struct {
 } Lz;
 typedef struct { u32 rep[4]; int state; } Hist;         /* rep: distance - 1 */
 
-size_t lz_memory(void) { return sizeof(Lz); }
+size_t lz_memory(void) { return 284560; }           /* sizeof(Lz); part of the output, see mix_memory */
+typedef char lz_size_is_right[sizeof(Lz) == 284560 ? 1 : -1];
 
 static Lz *lz_new(Env *e) {
     Lz *m = sch_alloc_raw(e, sizeof *m);

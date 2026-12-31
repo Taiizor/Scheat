@@ -1,5 +1,6 @@
 #!/bin/sh
 # End-to-end test of the command line tool. usage: cli_test.sh path/to/scheat
+# WINDOWS=1 skips what only exists on Unix (file modes, symbolic links)
 set -eu
 SCHEAT=$1
 T=$(mktemp -d)
@@ -26,8 +27,8 @@ ln -s numbers.txt in/link
 mkdir out
 "$SCHEAT" decompress -q -C out in.scheat
 diff -r in out/in || fail "directory round trip"
-[ -x out/in/run.sh ] || fail "mode lost"
-[ -L out/in/link ] || fail "link lost"
+[ -n "${WINDOWS:-}" ] || [ -x out/in/run.sh ] || fail "mode lost"
+[ -n "${WINDOWS:-}" ] || [ -L out/in/link ] || fail "link lost"
 [ -z "$(find out/in/numbers.txt -newer in/run.sh)" ] || fail "time lost"
 refuses "$SCHEAT" decompress -q -C out in.scheat
 "$SCHEAT" decompress -q -f -C out in.scheat

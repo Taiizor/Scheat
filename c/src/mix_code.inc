@@ -41,7 +41,7 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
         const u32 mh = (u32)((c8 & 0xffffffffffffull) * 0x9E3779B97F4A7C15ull >> m->mm_shift);
         PREFETCH(&m->mm[mh]);
         u32 h[MIX_CTX], col = 0;
-#define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n))) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
+#define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n) & 63)) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
         if (mode == 0) {
             const u32 wh = word * 0x2F0B4C47u;
             size_t lc = pos - line, u = line2 + lc;         /* same column, previous line */

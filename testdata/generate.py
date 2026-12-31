@@ -199,3 +199,10 @@ def extreme_jpeg():
             seg(0xC4, b"\x00" + bytes(lengths) + bytes(dc)) + seg(0xC4, b"\x10" + bytes(lengths) + bytes(ac)) +
             seg(0xDA, bytes([1, 1, 0, 0, 63, 0])) + data + b"\xff\xd9")
 save("extreme.jpg", extreme_jpeg())
+
+# not part of the vectors: expands enormously, twice. The encoder must stay within the decoder's limits.
+extra = OUT.parent / "extra"
+extra.mkdir(exist_ok=True)
+half = bytes(50 << 20)
+bomb = gzip.compress(half + gzip.compress(half, 9, mtime=0), 9, mtime=0)
+(extra / "nested.gz").write_bytes(bomb)

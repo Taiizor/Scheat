@@ -11,9 +11,11 @@ static const u8 ZZ[64] = {  /* zigzag -> natural order (row * 8 + column) */
 typedef struct { u8 bits[17], val[256]; u16 code[256]; u8 size[256]; int ok; i32 maxcode[18], delta[17]; } Huff;
 typedef struct { int id, h, v, tq; u32 bw, bh, rw, rh; i16 *coef; } Comp; /* bw x bh blocks stored, rw x rh real */
 typedef struct { int n, ci[4], td[4], ta[4], ss, se, ah, al; } Scan;
+#define MAX_SCANS 200
 struct Jpeg {
     Env *e;
     int nc, prog, pad;                          /* pad: fill bit before markers, -1: not seen yet */
+    u64 coef_bytes, max_coef;
     u32 w, h, mcux, mcuy, ri;
     int hmax, vmax;
     Comp c[4];
@@ -381,7 +383,9 @@ static int segment(Jpeg *j, int marker, const u8 *b, size_t n, Scan *s, size_t o
             c->rh = ((j->h * (u32)c->v + (u32)j->vmax - 1) / (u32)j->vmax + 7) / 8;
             blocks += (u64)c->bw * c->bh;
         }
-        if (blocks * 128 > (u64)org * 64 + (16u << 20)) return 0; /* also bounds the decoder's memory */
+        /* fewer than two bits per block are not plausible; this bounds the decoder's memory and time */
+        if (blocks * 128 > (u64)org * 512 + (1u << 20) || blocks * 128 > j->max_coef) return 0;
+        j->coef_bytes = blocks * 128;
         for (int i = 0; i < nc; i++) j->c[i].coef = sch_alloc(j->e, (size_t)j->c[i].bw * j->c[i].bh * 128);
         j->nc = nc;
         return 1;
@@ -423,11 +427,13 @@ void jpeg_free(Env *e, Jpeg *j) {
     sch_free(e, j);
 }
 int jpeg_pad(const Jpeg *j) { return j->pad; }
+u64 jpeg_coef_bytes(const Jpeg *j) { return j->coef_bytes; }
 
 Jpeg *jpeg_parse(Env *e, const u8 *b, size_t n, size_t *used, Buf *head) {
     if (n < 4 || b[0] != 0xff || b[1] != 0xd8 || b[2] != 0xff) return NULL;
     Jpeg *j = sch_alloc(e, sizeof *j);
     j->e = e;
+    j->max_coef = 1u << 30;
     int pad = -1, scans = 0;
     size_t p = 2;
     const size_t start = head->n;
@@ -452,7 +458,7 @@ Jpeg *jpeg_parse(Env *e, const u8 *b, size_t n, size_t *used, Buf *head) {
         p += 2 + l;
         if (r == 2) {
             JR jr = { b, n, p, 0, 0, 0, pad };
-            const int fine = ++scans <= 200 && run_scan(j, &s, &jr, NULL);
+            const int fine = ++scans <= MAX_SCANS && run_scan(j, &s, &jr, NULL);
             if (!fine) { p = jr.pos; break; }
             pad = jr.pad;
             p = jr.pos;
@@ -468,6 +474,7 @@ Jpeg *jpeg_parse(Env *e, const u8 *b, size_t n, size_t *used, Buf *head) {
 static void walk(Jpeg *j, const u8 *b, size_t n, size_t org, Buf *out) {
     Env *e = j->e;
     size_t p = 2;
+    int scans = 0;
     if (n < 4) CORRUPT(e);
     if (out) buf_put(out, b, 2);
     for (;;) {
@@ -484,15 +491,16 @@ static void walk(Jpeg *j, const u8 *b, size_t n, size_t org, Buf *out) {
         Scan s = { 0, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0, 0, 0, 0 };
         const int is_sof = m >= 0xc0 && m <= 0xc2;
         const int r = out && is_sof ? 1 : segment(j, m, b + p + 4, l - 2, &s, org);
-        if (!r) CORRUPT(e);
+        if (!r || (r == 2 && ++scans > MAX_SCANS)) CORRUPT(e);
         if (out) buf_put(out, b + p, 2 + l);
         p += 2 + l;
         if (r == 2 && out) { JW w = { out, 0, 0 }; run_scan(j, &s, NULL, &w); }
     }
 }
-Jpeg *jpeg_from_header(Env *e, const u8 *head, size_t n, size_t org, int pad) {
+Jpeg *jpeg_from_header(Env *e, const u8 *head, size_t n, size_t org, int pad, u64 max_coef) {
     Jpeg *j = sch_alloc(e, sizeof *j);
     j->e = e;
+    j->max_coef = max_coef;
     j->pad = pad;
     walk(j, head, n, org, NULL);
     if (!j->nc) CORRUPT(e);

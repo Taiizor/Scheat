@@ -15,7 +15,7 @@ enum { K_DEFLATE, K_ZLIB, K_PNG, K_JPEG, K_GIF, K_BASE64, K_COUNT };
 typedef struct {
     size_t org, orglen;             /* place in the original data */
     size_t n;                       /* size of the replacement in the output */
-    size_t comp;                    /* deflate: size of the bare stream */
+    size_t comp;                    /* deflate: size of the bare stream; JPEG: memory for the coefficients */
     u8 *raw;                        /* the replacement (compressing) or the rebuilt bytes (decompressing) */
     size_t off;                     /* decompressing: place of the replacement in t */
     u32 a, row, bpp;                /* a: IDAT size, JPEG size, base64 line length */
@@ -25,7 +25,7 @@ typedef struct {
 } Stream;
 typedef struct { Stream *s; size_t n, cap; } Streams;
 typedef struct { size_t i0, i1; Rc c; int err; u8 *in; size_t in_n; } Batch;
-typedef struct { const u8 *b; size_t n; Stream *s; Batch *bat; } Job;
+typedef struct { const u8 *b; size_t n; Stream *s; Batch *bat; u64 max_coef; } Job;
 
 /* ---------- PNG ---------- */
 static int paeth(int a, int b, int c) {
@@ -66,6 +66,7 @@ static u8 *png_gather(Env *e, const u8 *b, size_t n, size_t p, size_t *zn, size_
         const u32 l = be32(b + q);
         *seen = q - p + 12;
         if (l > n - q - 12 || !l || (q > p && last != first) || l > first) return NULL;
+        *seen += l;
         if (sch_crc32(b + q + 4, (size_t)l + 4) != be32(b + q + 8 + l)) return NULL;
         last = l;
         k += l;
@@ -231,6 +232,7 @@ static void scan(Env *e, const u8 *b, size_t n, size_t max_out, Streams *st) {
             Jpeg *j = jpeg_parse(e, b + i, n - i, &used, &head);
             if (j && used < 1u << 31) {
                 s.kind = K_JPEG;
+                s.comp = jpeg_coef_bytes(j);
                 s.org = i;
                 s.orglen = used;
                 s.a = (u32)used;
@@ -426,7 +428,7 @@ static void decode_batch(void *ctx, int k) {
             out.b = sch_alloc_raw(e, out.n + 4);
             b64_encode(t, s->n, s->a, s->p, out.b);
         } else if (s->kind == K_JPEG) {
-            Jpeg *j = jpeg_from_header(e, t, s->n, s->a, s->p);
+            Jpeg *j = jpeg_from_header(e, t, s->n, s->a, s->p, J->max_coef);
             jpeg_code(j, c);
             jpeg_write(j, t, s->n, &out);
             jpeg_free(e, j);
@@ -521,12 +523,12 @@ static void code_plan(Env *e, Rc *c, Streams *st) {
 
 /* The last line of defence: undo the whole layer and compare. Whatever goes wrong
  * in here, the caller's data must survive. */
-static int layer_is_exact(Env *e, int threads, const u8 *b, size_t n, const Buf *out, const Buf *side) {
+static int layer_is_exact(Env *e, int threads, const u8 *b, size_t n, const Buf *out, const Buf *side, u64 max_coef) {
     Env *t = sch_env_child(e);
     volatile int same = 0;
     if (!setjmp(t->jb)) {
         u8 *o = sch_alloc_raw(t, n + 1);
-        recompress_inverse(t, threads, out->b, out->n, side->b, side->n, o, n);
+        recompress_inverse(t, threads, out->b, out->n, side->b, side->n, o, n, max_coef);
         same = !memcmp(o, b, n);
     }
     const int err = t->err;
@@ -535,7 +537,7 @@ static int layer_is_exact(Env *e, int threads, const u8 *b, size_t n, const Buf 
     return same;
 }
 
-int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h) {
+int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h, u64 *max_coef) {
     Streams st = { NULL, 0, 0 };
     scan(e, b, n, max_out, &st);
     if (!st.n) return 0;
@@ -545,7 +547,7 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
         sum += work(&st.s[i]);
     }
     int nb = 0;
-    Job J = { b, n, st.s, make_batches(e, st.s, st.n, &nb) };
+    Job J = { b, n, st.s, make_batches(e, st.s, st.n, &nb), 0 };
     sch_parallel(threads, nb, encode_batch, &J);
     int err = 0;
     for (int k = 0; k < nb; k++) { if (J.bat[k].err && !err) err = J.bat[k].err; sch_adopt(e, J.bat[k].err ? NULL : J.bat[k].c.out.b); }
@@ -560,6 +562,7 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
             if (!st.s[i].ok) { sch_free(e, st.s[i].raw); continue; }
             Stream s = st.s[i];
             s.newbatch = k && k == before;
+            if (s.kind == K_JPEG && s.comp > *max_coef) *max_coef = s.comp;
             st.s[k++] = s;
         }
         if (k > before) J.bat[kb++] = J.bat[j];
@@ -599,7 +602,7 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
     sch_free(e, c);
     sch_free(e, J.bat);
     sch_free(e, st.s);
-    if (!layer_is_exact(e, threads, b, n, out, side)) {
+    if (!layer_is_exact(e, threads, b, n, out, side, *max_coef)) {
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
         abort(); /* data would be safe, but it is a bug: let the fuzzer report it */
 #endif
@@ -613,7 +616,7 @@ int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_ou
     return 1;
 }
 
-void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *side, size_t sn, u8 *out, size_t org) {
+void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *side, size_t sn, u8 *out, size_t org, u64 max_coef) {
     Rd r = { side, sn, 0, e };
     Streams st = { NULL, 0, 0 };
     const u64 pl = rd_varint(&r), nb = rd_varint(&r);
@@ -625,15 +628,16 @@ void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *si
     code_plan(e, c, &st);
     sch_free(e, c);
     size_t p = 0;
+    u64 jpegs = 0;
     for (size_t i = 0; i < st.n; i++) {
         Stream *s = &st.s[i];
         if (s->org > n - p || s->n > n - p - s->org) CORRUPT(e);
         s->off = p + s->org;
         p = s->off + s->n;
-        if (s->kind == K_JPEG && s->a > org) CORRUPT(e);
+        if (s->kind == K_JPEG && (jpegs += s->a) > org) CORRUPT(e);     /* also bounds the time they can take */
     }
     int cnt = 0;
-    Job J = { t, n, st.s, make_batches(e, st.s, st.n, &cnt) };
+    Job J = { t, n, st.s, make_batches(e, st.s, st.n, &cnt), max_coef };
     if ((u64)cnt != nb) CORRUPT(e);
     for (int i = 0; i < cnt; i++) {
         if (len[i] > sn) CORRUPT(e);

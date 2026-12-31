@@ -36,7 +36,8 @@ for l in 0 1 2 3 4 5 6 7 8 9; do
     "$SCHEAT" c "-$l" < in/numbers.txt 2>/dev/null | "$SCHEAT" d > piped 2>/dev/null
     cmp piped in/numbers.txt || fail "pipe, level $l"
 done
-"$SCHEAT" c -q --verify -3 in/numbers.txt -o one.scheat
+"$SCHEAT" c -q --no-verify -3 in/numbers.txt -o one.scheat
+"$SCHEAT" c -q --verify -6 -f in/numbers.txt -o one6.scheat
 refuses "$SCHEAT" c -q in/numbers.txt -o one.scheat
 refuses "$SCHEAT" list one.scheat
 "$SCHEAT" info one.scheat | grep -q "level 3" || fail "info"

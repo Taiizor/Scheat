@@ -13,7 +13,7 @@ static struct {
     int level, threads, force, quiet, verbose, to_stdout, no_recompress, verify;
     const char *out, *dir;
     uint64_t memory, frame;
-} opt = { SCHEAT_LEVEL_DEFAULT, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, 0, 0 };
+} opt = { SCHEAT_LEVEL_DEFAULT, 0, 0, 0, 0, 0, 0, -1, NULL, NULL, 0, 0 }; /* verify -1: automatic */
 
 static const char HELP[] =
 "Scheat " SCHEAT_VERSION_STRING " - lossless compression that looks inside your files\n"
@@ -32,7 +32,8 @@ static const char HELP[] =
 "  -c, --stdout           write to standard output\n"
 "  -f, --force            overwrite existing files\n"
 "  -T, --threads N        worker threads (default: one per CPU); never changes the result\n"
-"      --verify           decompress and compare after compressing\n"
+"      --verify           decompress and compare before writing (default for levels 1-5)\n"
+"      --no-verify        do not\n"
 "      --no-recompress    do not look inside PDF, ZIP/Office, PNG, JPEG, GIF, ...\n"
 "      --memory SIZE      refuse archives that need more memory, e.g. 512M, 2G\n"
 "      --frame-size SIZE  independent blocks of SIZE input bytes (max 1G)\n"
@@ -128,7 +129,7 @@ static int pack_flush(Packer *p) {
     size_t n;
     int s = scheat_compress_frame(&o, &n, p->buf, p->n, &prm, p->flags);
     if (s) return fail(NULL, scheat_strerror(s));
-    if (opt.verify) {
+    if (opt.verify > 0 || (opt.verify < 0 && opt.level <= 5)) { /* cheap where decompression is fast */
         uint8_t *r;
         size_t rn;
         scheat_dparams d = { opt.threads, 0, 0 };
@@ -372,7 +373,7 @@ static int usage(const char *what, const char *arg) {
 }
 int main(int argc, char **argv) {
     static const struct { const char *name; char id; } longs[] = {
-        { "output", 'o' }, { "directory", 'C' }, { "stdout", 'c' }, { "force", 'f' }, { "threads", 'T' }, { "verify", 1 }, { "no-recompress", 2 },
+        { "output", 'o' }, { "directory", 'C' }, { "stdout", 'c' }, { "force", 'f' }, { "threads", 'T' }, { "verify", 1 }, { "no-recompress", 2 }, { "no-verify", 6 },
         { "memory", 3 }, { "frame-size", 4 }, { "quiet", 'q' }, { "verbose", 'v' }, { "help", 'h' }, { "version", 'V' }, { "level", 5 } };
     argv = os_utf8_args(&argc, argv);
     os_binary_stdio();
@@ -419,6 +420,7 @@ int main(int argc, char **argv) {
             else if (c == 'v') opt.verbose = 1;
             else if (c == 1) opt.verify = 1;
             else if (c == 2) opt.no_recompress = 1;
+            else if (c == 6) opt.verify = 0;
             else if (c == 'h') { fputs(HELP, stdout); return 0; }
             else if (c == 'V') { printf("scheat %s\n", scheat_version()); return 0; }
             else return usage("unknown option", a);

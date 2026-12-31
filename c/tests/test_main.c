@@ -263,6 +263,12 @@ static void test_limits(void) {
     CHECK(scheat_decompress_alloc(&d, &dn, c, cn, &dp) == SCHEAT_OK, "within the limits");
     scheat_free(d);
     scheat_free(c);
+    /* 50 KB that unpack to 100 MB in two layers: the encoder must respect the decoder's limits */
+    Blob z = load("extra", "nested.gz");
+    scheat_params_init(&p, 2);
+    roundtrip(z.b, z.n, &p, "nested.gz");
+    free(z.b);
+    scheat_params_init(&p, 7);
     /* small frames */
     p.frame_size = 65536;
     Blob m = load("samples", "mixed.bin");

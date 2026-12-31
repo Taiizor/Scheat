@@ -31,11 +31,12 @@ of input, depending on the level.
 | body | | see below |
 | content check | u64 | XXH64 (seed 0) of the content |
 
-*Memory* is an upper bound that decoders must enforce, so that callers can rely on it: a frame
-whose plan needs more than the header says is damaged. The requirement in bytes is the content
-size, plus the largest intermediate size (content, the input of any layer, or T), plus, if there
-are general segments, their total size divided by the number of groups and the size of one model
-(two if W > 0) as computed by `plan_memory` in `frame.c`. Stored frames say 0.
+*Memory* is an upper bound that decoders must enforce, so that callers can rely on it. In bytes it
+is the content size, plus the largest intermediate size (content, the input of any layer, or T),
+plus the larger of two numbers: the need of the general segments (their total size divided by the
+number of groups, and the size of one model, two if W > 0, as computed by `plan_memory` in
+`frame.c`), and the memory for the coefficients of the largest JPEG (128 bytes per block). A frame
+that needs more than its header says is damaged. Stored frames say 0.
 
 Unknown versions and unknown flag bits must be refused. If the *stored* flag is set,
 the body is the content itself followed by the content check.
@@ -134,7 +135,9 @@ batch stream holds what is needed to rebuild the streams of the batch exactly:
   IDAT chunks. If `row` is non-zero, scanline filters were undone: the replacement
   holds all filter bytes first, then the plain pixels.
 * **JPEG.** The replacement holds everything but the entropy coded data. The DCT
-  coefficients are in the batch stream, coded with the model in `jpeg.c`.
+  coefficients are in the batch stream, coded with the model in `jpeg.c`. At most 200 scans and
+  `512 * original size + 1 MiB` bytes of coefficients are allowed, and the original sizes of all JPEGs
+  of a layer must not exceed the size of its input.
 * **GIF.** The replacement is the array of palette indices. The LZW codes are rebuilt by
   a greedy encoder; the positions of the clear codes are coded.
 * **base64.** The replacement is the decoded data. Line length and line ending are in the

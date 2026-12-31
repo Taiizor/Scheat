@@ -109,5 +109,16 @@ Also keep in mind:
         w("<details><summary>Program versions</summary>\n")
         w(table(["Program", "Version"], [[p, v] for p, v in r["versions"].items() if not p.startswith("scheat") or p == "scheat -9"], [":--", ":--"]))
         w("\n</details>")
+    # the chart in the README: categories where Scheat was used on single files
+    import chart
+    rows = []
+    for cat, title in CATEGORIES:
+        fs = [f for f in every if f.split("/")[1] == cat]
+        size = sum(files[f] for f in fs)
+        rows.append((title.split(" (Linux")[0], 100 * min(total(p, fs) for p in RIVALS) / size, 100 * total("scheat -9", fs) / size))
+    images = path.parent / "images"
+    images.mkdir(exist_ok=True)
+    chart.draw(rows, images, "Compressed size in percent of the original", f"{len(every)} public files not used during development; smaller is better",
+               ("scheat -9", f"best of {len(RIVALS)} other programs, chosen per category"))
     path.write_text("\n".join(out) + "\n")
     print("wrote", path)

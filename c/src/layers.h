@@ -3,11 +3,12 @@
 #include "common.h"
 /* Reversible transformations applied to the whole frame before modelling.
  * forward: returns 0 if there is nothing to do (out and side are then unused).
- * inverse: writes exactly `org` bytes. Hints survive the forward pass. */
+ * inverse: writes exactly `org` bytes. Hints survive the forward pass.
+ * max_coef: most memory any JPEG needs for its coefficients (raised by forward, a limit for inverse). */
 enum { LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = 3 };
 
-int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h);
-void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *side, size_t sn, u8 *out, size_t org);
+int recompress_forward(Env *e, int threads, const u8 *b, size_t n, size_t max_out, Buf *out, Buf *side, Hints *h, u64 *max_coef);
+void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *side, size_t sn, u8 *out, size_t org, u64 max_coef);
 
 /* Returns the filtered data: b itself if `owned`, else a copy. NULL: nothing to do. */
 u8 *branch_forward(Env *e, u8 *b, size_t n, int owned, Buf *side);

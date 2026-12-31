@@ -24,8 +24,8 @@ compressed inside. Scheat takes them apart, models their real content, and puts 
 - **Levels 0 to 9**, from fast to very small.
 - **Four native implementations** in C, Rust, Go and C#. No dependencies, no bindings, and all of them
   produce identical files.
-- **Safe:** every rebuilt stream is verified while compressing, every archive has checksums, the
-  decoder is fuzzed, and limits protect against decompression bombs.
+- **Safe:** everything that was taken apart is rebuilt and compared while compressing, every archive
+  has checksums, the decoder is fuzzed, and limits protect against decompression bombs.
 
 > [!NOTE]
 > Scheat is made for archives, backups and distribution, where size matters more than time. If you
@@ -143,9 +143,11 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the file format is specifi
 
 Losing data would be the worst thing a compressor can do. What protects you:
 
-- A stream inside a file is only taken apart after it has been rebuilt and compared once.
-- Every frame carries a 64-bit checksum of the original data. `--verify` additionally decompresses
-  the result before you rely on it.
+- A stream inside a file is only taken apart after it has been rebuilt and compared. Then the whole
+  step is undone and compared once more.
+- Every frame carries a 64-bit checksum of the original data.
+- The command line tool decompresses its own output and compares it with the input before it reports
+  success: always at levels 1-5, with `--verify` at the slow levels 6-9.
 - Four independent implementations must agree on every byte, on x86-64 and ARM64.
 - Address, undefined behaviour and thread sanitizers and fuzzers run on every change.
 
@@ -162,11 +164,12 @@ Bug reports and files that compress badly are especially welcome. See
 
 Scheat stands on ideas of others: context mixing from Matt Mahoney's
 [PAQ](http://mattmahoney.net/dc/), dictionary coding from Igor Pavlov's LZMA, recompression from precomp,
-preflate and packJPG, coefficient modelling from Dropbox's Lepton, and XXH64 by Yann Collet. No code was
-taken from these projects.
+preflate and packJPG, coefficient modelling from Lepton, and XXH64 by Yann Collet. To rebuild deflate
+streams, Scheat imitates the match search and Huffman construction of zlib by Jean-loup Gailly and Mark
+Adler. Everything in this repository is an implementation of its own.
 
-The name comes from [Scheat](https://en.wikipedia.org/wiki/Beta_Pegasi) (β Pegasi), a red giant that
-changes its size.
+[Scheat](https://en.wikipedia.org/wiki/Beta_Pegasi) is also a star, β Pegasi: a red giant whose size
+varies.
 
 ## License
 

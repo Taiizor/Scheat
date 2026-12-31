@@ -121,11 +121,10 @@ def store(r):
 
 def run(command, **names):
     """Runs a shell command; returns (seconds, peak memory in MiB) of it alone."""
-    pid = os.fork()
     t = time.perf_counter()
-    if not pid:
-        os.execvp("sh", ["sh", "-c", "exec " + command.format(**{k: f"'{v}'" for k, v in names.items()})])
-    _, status, usage = os.wait4(pid, 0)
+    p = subprocess.Popen("exec " + command.format(**{k: f"'{v}'" for k, v in names.items()}), shell=True)
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = status               # already waited for
     if status:
         raise RuntimeError(f"failed: {command}")
     return time.perf_counter() - t, usage.ru_maxrss / 1024

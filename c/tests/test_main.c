@@ -232,16 +232,18 @@ static void test_damage(void) {
         free(b.b);
     }
     CHECK(!undetected, "%d damaged archives gave wrong data", undetected);
-    /* crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB */
-    Blob z = load("extra", "oversized.scheat");
-    for (int k = 1; k <= 4; k += 3) {
+    /* crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB,
+     * and streams that cost far more time than their size suggests */
+    static const char *const crafted[] = { "oversized.scheat", "slow_gif.scheat", "slow_jpeg.scheat" };
+    for (int k = 0; k < 6; k++) {
+        Blob z = load("extra", crafted[k / 2]);
         uint8_t *d;
         size_t dn;
-        scheat_dparams dp = { k, 0, 0 };
+        scheat_dparams dp = { k % 2 ? 4 : 1, 0, 0 };
         const int e = scheat_decompress_alloc(&d, &dn, z.b, z.n, &dp);
-        CHECK(e == SCHEAT_ERROR_CORRUPT, "oversized stream: %s", scheat_strerror(e));
+        CHECK(e == SCHEAT_ERROR_CORRUPT, "%s: %s", crafted[k / 2], scheat_strerror(e));
+        free(z.b);
     }
-    free(z.b);
     /* arbitrary garbage behind a valid start */
     uint8_t g[400];
     for (int r = 0; r < 3000; r++) {

@@ -763,7 +763,8 @@ internal static unsafe class Recompress
             if (s.Org > n - p || s.N > n - p - s.Org) Env.Corrupt();
             s.Off = p + s.Org;
             p = s.Off + s.N;
-            if (s.Kind == K_JPEG && (jpegs += s.A) > (ulong)org) Env.Corrupt(); /* also bounds the time they can take */
+            /* a JPEG is not smaller than its headers; this also bounds the time they can take */
+            if (s.Kind == K_JPEG && (s.A < s.N || (jpegs += s.A) > (ulong)org)) Env.Corrupt();
         }
         Batch[] bat = MakeBatches(st);
         if (bat.Length != len.Length) Env.Corrupt();

@@ -224,10 +224,13 @@ func TestDamage(t *testing.T) {
 			}
 		}
 	}
-	// crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB
-	for _, n := range []int{1, 4} {
-		if _, err := Decompress(load(t, "extra", "oversized.scheat"), &DecompressOptions{Threads: n}); !errors.Is(err, ErrCorrupt) {
-			t.Errorf("oversized stream, %d threads: %v", n, err)
+	// crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB,
+	// and streams that cost far more time than their size suggests
+	for _, name := range []string{"oversized.scheat", "slow_gif.scheat", "slow_jpeg.scheat"} {
+		for _, n := range []int{1, 4} {
+			if _, err := Decompress(load(t, "extra", name), &DecompressOptions{Threads: n}); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s, %d threads: %v", name, n, err)
+			}
 		}
 	}
 	// arbitrary garbage behind a valid start

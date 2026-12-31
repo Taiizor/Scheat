@@ -245,7 +245,7 @@ internal static unsafe class Dedup
             t.Slice((int)p, (int)gap).CopyTo(o[(int)at..]);
             at += gap;
             p += gap;
-            if (len > org - at || dist > at || dist < len) Env.Corrupt();
+            if (len < DEDUP_MIN || len > org - at || dist > at || dist < len) Env.Corrupt();
             o.Slice((int)(at - dist), (int)len).CopyTo(o[(int)at..]);
             at += len;
         }

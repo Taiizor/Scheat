@@ -21,6 +21,8 @@ internal sealed class GifModel
         new() { Fast = 1000, Slow = 1000 },     /* clear codes are rare ... */
         new() { Fast = 32768, Slow = 32768 }];  /* ... unless the table is full */
     private readonly uint[] _hash = new uint[16384];
+    private readonly ushort[] _used = new ushort[4096];  /* places taken in _hash */
+    private int _nused;
 
     public static bool Parse(ReadOnlySpan<byte> b, long maxPx, GifParsed p)
     {
@@ -104,6 +106,14 @@ internal sealed class GifModel
         return true;
     }
 
+    /// <summary>Files can ask for this after every code, so it must not take time for an almost empty table.</summary>
+    private void ClearHash()
+    {
+        if (_nused > 1000) Array.Clear(_hash);
+        else for (int i = 0; i < _nused; i++) _hash[_used[i]] = 0;
+        _nused = 0;
+    }
+
     /// <summary>Replays a greedy LZW encoder; only the moments of the clear codes are coded.</summary>
     public void Code(Rc c, ReadOnlySpan<byte> px, int bits, GifParsed? p, Buf? o)
     {
@@ -115,7 +125,7 @@ internal sealed class GifModel
         int i = 0, ci = 0, size = bits + 1;
         bool fresh = true;
         uint[] hash = _hash;
-        Array.Clear(hash);
+        ClearHash();
         for (; ; )
         {
             /* a clear code here? (always asked, usually answered as expected) */
@@ -126,7 +136,7 @@ internal sealed class GifModel
                 next = seen = eoi + 1;
                 size = bits + 1;
                 fresh = true;
-                Array.Clear(hash);
+                ClearHash();
                 if (w.Out.N - from > px.Length * 4L + 65536) Env.Corrupt();
             }
             if (i >= px.Length) break;
@@ -138,7 +148,11 @@ internal sealed class GifModel
                 while (hash[h] != 0 && hash[h] >> 12 != key) h = (h + 1) & 16383;
                 if (hash[h] == 0)
                 {
-                    if (next < 4096) hash[h] = key << 12 | next;
+                    if (next < 4096)
+                    {
+                        hash[h] = key << 12 | next;
+                        _used[_nused++] = (ushort)h;
+                    }
                     next++;
                     break;
                 }

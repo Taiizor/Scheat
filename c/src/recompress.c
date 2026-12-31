@@ -664,7 +664,8 @@ void recompress_inverse(Env *e, int threads, const u8 *t, size_t n, const u8 *si
         if (s->org > n - p || s->n > n - p - s->org) CORRUPT(e);
         s->off = p + s->org;
         p = s->off + s->n;
-        if (s->kind == K_JPEG && (jpegs += s->a) > org) CORRUPT(e);     /* also bounds the time they can take */
+        /* a JPEG is not smaller than its headers; this also bounds the time they can take */
+        if (s->kind == K_JPEG && (s->a < s->n || (jpegs += s->a) > org)) CORRUPT(e);
     }
     int cnt = 0;
     Job J = { t, n, st.s, make_batches(e, st.s, st.n, &cnt), max_scratch, NULL, org, 0, 0 };

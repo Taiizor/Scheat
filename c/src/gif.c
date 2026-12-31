@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Taiizor. MIT License. */
 #include "gif.h"
 
-struct GifModel { Prob clear[2], eoi; u32 hash[16384]; };
+struct GifModel { Prob clear[2], eoi; u32 hash[16384]; u16 used[4096]; int nused; }; /* used: places taken in hash */
 GifModel *gif_model_new(Env *e) {
     GifModel *m = sch_alloc(e, sizeof *m);
     m->clear[0].fast = m->clear[0].slow = 1000;     /* clear codes are rare ... */
@@ -85,6 +85,13 @@ int gif_parse(Env *e, const u8 *b, size_t n, size_t max_px, GifParsed *p) {
     return 1;
 }
 
+/* Files can ask for this after every code, so it must not take time for an almost empty table */
+static void hash_clear(GifModel *m) {
+    if (m->nused > 1000) memset(m->hash, 0, sizeof m->hash);
+    else for (int i = 0; i < m->nused; i++) m->hash[m->used[i]] = 0;
+    m->nused = 0;
+}
+
 /* Replays a greedy LZW encoder; only the moments of the clear codes are coded */
 void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, const GifParsed *p, Buf *out) {
     BitW w = { { NULL, 0, 0, 0, e }, 0, 0 };
@@ -94,7 +101,7 @@ void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, cons
     u32 next = eoi + 1, seen = eoi + 1, codes = 0;  /* next: encoder's table, seen: decoder's */
     size_t i = 0, ci = 0;
     int size = bits + 1, fresh = 1;
-    memset(m->hash, 0, sizeof m->hash);
+    hash_clear(m);
     for (;;) {
         /* a clear code here? (always asked, usually answered as expected) */
         while (rc_prob(c, &m->clear[next >= 4096 || !codes], p ? ci < p->nc && p->clear[ci] == codes : 0)) {
@@ -103,7 +110,7 @@ void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, cons
             next = seen = eoi + 1;
             size = bits + 1;
             fresh = 1;
-            memset(m->hash, 0, sizeof m->hash);
+            hash_clear(m);
             if (w.out.n - base > n * 4 + 65536) CORRUPT(e);
         }
         if (i >= n) break;
@@ -113,7 +120,7 @@ void gif_code(Env *e, GifModel *m, Rc *c, const u8 *px, size_t n, int bits, cons
             u32 h = key * 0x9E3779B1u >> 18;
             while (m->hash[h] && m->hash[h] >> 12 != key) h = (h + 1) & 16383;
             if (!m->hash[h]) {
-                if (next < 4096) m->hash[h] = key << 12 | next;
+                if (next < 4096) { m->hash[h] = key << 12 | next; m->used[m->nused++] = (u16)h; }
                 next++;
                 break;
             }

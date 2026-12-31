@@ -204,7 +204,7 @@ void dedup_inverse(Env *e, const u8 *t, size_t n, const u8 *side, size_t sn, u8 
         memcpy(out + o, t + p, (size_t)gap);
         o += (size_t)gap;
         p += (size_t)gap;
-        if (len > org - o || dist > o || dist < len) CORRUPT(e);
+        if (len < DEDUP_MIN || len > org - o || dist > o || dist < len) CORRUPT(e);
         memcpy(out + o, out + o - dist, (size_t)len);
         o += (size_t)len;
     }

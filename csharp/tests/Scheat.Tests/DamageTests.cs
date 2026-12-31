@@ -83,11 +83,13 @@ public class DamageTests
         }
     }
 
-    /// <summary>Crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB.</summary>
-    [Theory, InlineData(1), InlineData(4)]
-    public void OversizedStream(int threads)
+    /// <summary>Crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB, and streams that
+    /// cost far more time than their size suggests.</summary>
+    [Theory]
+    [InlineData("oversized", 1), InlineData("oversized", 4), InlineData("slow_gif", 1), InlineData("slow_jpeg", 1)]
+    public void CraftedStream(string name, int threads)
     {
-        byte[] bad = TestData.Load("extra", "oversized.scheat");
+        byte[] bad = TestData.Load("extra", name + ".scheat");
         Assert.Equal(ScheatErrorCode.Corrupt, Check.ErrorOf(() => ScheatCodec.Decompress(bad, Check.Threads(threads))));
     }
 

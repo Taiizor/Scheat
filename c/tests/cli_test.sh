@@ -60,7 +60,8 @@ mkdir -p cage/dst
 refuses "$SCHEAT" d -q -C cage/dst "$EXTRA/evil_paths.scheat"
 [ "$(cat cage/dst/good.txt cage/dst/last.txt | tr '\n' ' ')" = "good last " ] || fail "good files next to bad ones"
 [ "$(ls cage)" = dst ] || fail "wrote outside the destination"
-[ ! -e /tmp/scheat-outside2 ] && [ ! -L cage/dst/up ] && [ ! -L cage/dst/abs ] || fail "followed a hostile name or link"
+for f in /tmp/scheat-outside*; do [ ! -e "$f" ] || fail "followed a hostile name: $f"; done
+for f in cage/dst/up cage/dst/abs; do [ ! -L "$f" ] || fail "made a hostile link: $f"; done
 
 for f in *.part*; do [ ! -e "$f" ] || fail "temporary file left behind: $f"; done
 echo "command line: ok"

@@ -41,7 +41,7 @@ typedef int64_t i64;
 #else
 #define PREFETCH(p) ((void)(p))
 #define ALWAYS_INLINE static inline
-#define NORETURN
+#define NORETURN _Noreturn
 #define LIKELY(x) (x)
 #define UNLIKELY(x) (x)
 #endif

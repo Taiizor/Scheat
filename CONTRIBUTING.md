@@ -19,9 +19,10 @@ and code are all welcome.
 | Go | `cd go && go build ./...` | `go test ./...` |
 | C# | `cd csharp && dotnet build -c Release` | `dotnet test -c Release` |
 
-Useful extras:
+`tools/check.sh` runs all of this the way CI does, sanitizers included. Useful extras:
 
 ```sh
+tools/check.sh windows fuzz                                                      # MinGW and Wine; fuzzing
 cmake -S c -B build-san -DSCHEAT_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo   # memory errors
 cmake -S c -B build-fuzz -DCMAKE_C_COMPILER=clang -DSCHEAT_BUILD_FUZZERS=ON -DSCHEAT_SANITIZE=ON
 tools/fuzz.sh build-fuzz 60                                                      # one minute of fuzzing

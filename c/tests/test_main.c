@@ -158,7 +158,7 @@ static void test_roundtrip(void) {
     for (int kind = 0; b && kind < 5; kind++)
         for (size_t k = 0; k < sizeof sizes / sizeof *sizes; k++) {
             for (size_t i = 0; i < sizes[k]; i++)
-                b[i] = (uint8_t)(kind == 0 ? rnd() : kind == 1 ? 0 : kind == 2 ? "abcabd  \n"[rnd() % 9] : kind == 3 ? (i & 1 ? 1 : i >> 3) + rnd() % 3 : i % 251);
+                b[i] = (uint8_t)(kind == 0 ? rnd() : kind == 1 ? 0 : kind == 2 ? (uint8_t)"abcabd  \n"[rnd() % 9] : kind == 3 ? (i & 1 ? 1 : i >> 3) + rnd() % 3 : i % 251);
             for (int l = 1; l <= 7; l += 2) {
                 scheat_params_init(&p, l);
                 snprintf(what, sizeof what, "synthetic kind %d, %zu bytes", kind, sizes[k]);

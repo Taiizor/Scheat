@@ -150,8 +150,9 @@ Losing data would be the worst thing a compressor can do. What protects you:
 - Every frame carries a 64-bit checksum of the original data.
 - The command line tool decompresses its own output and compares it with the input before it reports
   success: always at levels 1-5, with `--verify` at the slow levels 6-9.
-- Four independent implementations must agree on every byte, on x86-64 and ARM64.
-- Address, undefined behaviour and thread sanitizers and fuzzers run on every change.
+- Four implementations in four languages must produce the same bytes. Comparing them on thousands of
+  damaged and crafted inputs has already uncovered bugs that ordinary tests had missed.
+- Address, undefined behaviour and thread sanitizers and fuzzers are part of the test suite.
 
 Version 1.0 is nevertheless young. **Keep a second copy of anything you cannot replace**, as with any
 archive.

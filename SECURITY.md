@@ -25,7 +25,8 @@ Good to know when you handle untrusted files:
 - **Set limits.** A small file can legitimately expand to a gigabyte per frame. Every
   implementation offers an output limit and a memory limit.
 - **Levels 6-9 are slow to decompress by design** (about 0.5-1 MB/s per core), so a
-  service should also limit time or input size.
+  service should also limit time or input size. A crafted archive can keep the decoder busy with
+  up to 64 MiB plus 64 times the size of its content. The memory limit bounds this, too.
 - **The checksum detects accidents, not attackers.** XXH64 is not cryptographic. Sign or
   encrypt archives if you need authenticity.
 

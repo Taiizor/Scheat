@@ -10,7 +10,11 @@
 #define FORMAT_VERSION 1u
 #define F_ARCHIVE 1u
 #define F_STORED 2u
+#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
+#define T_MAX ((u64)1 << 21)                    /* small inputs that expand a lot are only slow, not interesting */
+#else
 #define T_MAX ((u64)1 << 31)                    /* transformed data of one frame */
+#endif
 #define SIG_GROUP (1u << 20)
 #define MAX_GROUPS 256u
 #define MAX_LAYERS 8
@@ -158,7 +162,7 @@ static void run_jobs(Env *e, Plan *p, int threads, int first) {
 
 /* Fuzzers must get past the checksums to reach the interesting code */
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-#define CHECKSUM_OK(x) 1
+#define CHECKSUM_OK(x) ((void)(x), 1)
 #else
 #define CHECKSUM_OK(x) (x)
 #endif

@@ -120,7 +120,9 @@ Ayrıntılar [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), dosya biçimi
 - Her çerçeve, özgün verinin 64 bitlik sağlama değerini taşır.
 - Komut satırı aracı 1-5. düzeylerde her zaman, yavaş olan 6-9. düzeylerde `--verify` ile kendi çıktısını
   açıp girdiyle karşılaştırır; ancak ondan sonra başarı bildirir.
-- Dört bağımsız uygulama, x86-64 ve ARM64 üzerinde her baytta aynı sonucu vermek zorundadır.
+- Dört dildeki dört uygulama aynı baytları üretmek zorundadır. Binlerce bozuk ve kasten hazırlanmış
+  girdiyle karşılaştırılmaları, sıradan testlerin kaçırdığı hataları şimdiden ortaya çıkardı.
+- Bellek, tanımsız davranış ve iş parçacığı denetleyicileri ile rastgele girdi testleri, test paketinin parçasıdır.
 
 Yine de 1.0 genç bir sürümdür. Her arşivde olduğu gibi, **yerine koyamayacağınız şeylerin ikinci bir
 kopyasını saklayın**.

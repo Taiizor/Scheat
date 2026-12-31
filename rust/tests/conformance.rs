@@ -63,6 +63,11 @@ fn regressions() {
     let data = load(&dir.join("extra/nested.gz"));
     let packed = scheat::compress(&data, &Options::new().level(2)).unwrap();
     assert!(scheat::decompress(&packed).unwrap() == data);
+    // archives of earlier versions
+    for (sample, level) in [("program.exe", 3), ("program.exe", 7), ("mixed.bin", 7)] {
+        let old = load(&dir.join(format!("old/{sample}.{level}.scheat")));
+        assert!(scheat::decompress(&old).unwrap() == load(&dir.join("samples").join(sample)), "old {sample} {level}");
+    }
     // a stream that would be rebuilt far beyond the size of the frame, and streams that once took seconds
     for name in ["oversized", "slow_gif", "slow_jpeg"] {
         let data = load(&dir.join("extra").join(name).with_extension("scheat"));

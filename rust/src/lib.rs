@@ -45,6 +45,7 @@ mod mix;
 mod recompress;
 mod rls;
 mod sampled;
+mod split;
 mod thread;
 
 use std::fmt;

@@ -45,7 +45,7 @@ fn basics() {
     let mut v = c.clone();
     v[4] += 0x10;
     assert!(matches!(scheat::frame_info(&v), Err(Error::Version)));
-    assert!(matches!(scheat::frame_info(&frame(5, 4, 0, 0, &[])), Err(Error::Version)));
+    assert!(matches!(scheat::frame_info(&frame(5, 8, 0, 0, &[])), Err(Error::Version)));
     assert!(scheat::frame_info(&frame(5, 1, 0, 0, &[])).unwrap().archive);
     // concatenated frames decode to concatenated content
     let two = [&c[..], &scheat::compress(b"", &Options::default()).unwrap(), &c].concat();

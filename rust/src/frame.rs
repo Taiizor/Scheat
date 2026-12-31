@@ -9,6 +9,7 @@ use crate::media::*;
 use crate::mix::*;
 use crate::recompress::*;
 use crate::sampled::*;
+use crate::split::*;
 use crate::thread::*;
 use crate::{DecompressOptions, Error, FrameInfo, Options};
 use std::borrow::Cow;
@@ -19,6 +20,8 @@ use std::sync::{Mutex, OnceLock};
 const FORMAT_VERSION: u8 = 1;
 const F_ARCHIVE: u8 = 1;
 const F_STORED: u8 = 2;
+/// Has layers that versions before 1.2 do not know.
+const F_LAYERS: u8 = 4;
 /// Transformed data of one frame.
 const T_MAX: u64 = 1 << 31;
 const SIG_GROUP: usize = 1 << 20;
@@ -35,7 +38,9 @@ pub(crate) const HEADER_MAX: usize = 32;
 
 const LAYER_RECOMPRESS: u8 = 1;
 const LAYER_BRANCH: u8 = 2;
-const LAYER_DEDUP: u8 = 3;
+pub(crate) const LAYER_DEDUP: u8 = 3;
+const LAYER_SPLIT: u8 = 4;
+pub(crate) const LAYER_COPIES: u8 = 5;
 
 const CODEC_LZ: u8 = 0;
 const CODEC_LITE: u8 = 1;
@@ -59,9 +64,9 @@ static LEVELS: [Level; 10] = [
     Level { codec: CODEC_LZ,   effort: 2, tab_bits: 0,  recompress: true,  signals: false, group: 4 << 20,  max_groups: 64, frame: 64 << 20 },
     Level { codec: CODEC_LZ,   effort: 3, tab_bits: 0,  recompress: true,  signals: true,  group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
     Level { codec: CODEC_LZ,   effort: 4, tab_bits: 0,  recompress: true,  signals: true,  group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 5, tab_bits: 0,  recompress: true,  signals: true,  group: 16 << 20, max_groups: 64, frame: 128 << 20 },
-    Level { codec: CODEC_LITE, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 16, frame: 128 << 20 },
-    Level { codec: CODEC_FULL, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 16, frame: 128 << 20 },
+    Level { codec: CODEC_LZ,   effort: 5, tab_bits: 0,  recompress: true,  signals: true,  group: 16 << 20, max_groups: 64, frame: 256 << 20 },
+    Level { codec: CODEC_LITE, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
+    Level { codec: CODEC_FULL, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
     Level { codec: CODEC_FULL, effort: 0, tab_bits: 19, recompress: true,  signals: true,  group: 4 << 20,  max_groups: 8,  frame: 256 << 20 },
     Level { codec: CODEC_MAX,  effort: 0, tab_bits: 20, recompress: true,  signals: true,  group: 1 << 30,  max_groups: 1,  frame: 512 << 20 },
 ];
@@ -322,7 +327,7 @@ impl Header {
             return Err(Error::Corrupt);
         }
         let (level, flags) = (b[4] & 15, b[5]);
-        if flags & !(F_ARCHIVE | F_STORED) != 0 {
+        if flags & !(F_ARCHIVE | F_STORED | F_LAYERS) != 0 {
             return Err(Error::Version); // features we do not know
         }
         let [content, body, memory] = v;
@@ -364,6 +369,15 @@ fn store_frame(src: &[u8], level: u8) -> Vec<u8> {
     out
 }
 
+/// Groups for that many bytes of general data.
+fn group_count(l: &Level, bytes: usize) -> usize {
+    let mut g = (bytes / l.group).min(l.max_groups);
+    if l.codec != CODEC_LZ && g > 4 {
+        g = g.min((bytes >> 23 & !3).max(4)); // 8 MB each; a multiple of 4 keeps 2 or 4 threads busy to the end
+    }
+    g.max(1)
+}
+
 fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Res<Vec<u8>> {
     let l = &LEVELS[level as usize];
     let n = src.len();
@@ -377,6 +391,7 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     let mut hints = Hints::default();
     let mut cur = Cow::Borrowed(src);
     let mut scratch = 0;
+    let mut fresh: Vec<Range<usize>> = std::iter::once(0..n).collect();
     // the decoder refuses anything larger
     let cap = T_MAX.min(n as u64 * 64 + (64 << 20) + SEG as u64);
     if l.recompress && recompress {
@@ -386,7 +401,7 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
                 break;
             }
             let max_out = (cap - cn as u64).min(1 << 30) as usize;
-            let Some((t, side)) = recompress_forward(threads, &cur, max_out, &mut hints, &mut scratch)? else { break };
+            let Some((t, side)) = recompress_forward(threads, &cur, max_out, &mut hints, &mut fresh, &mut scratch)? else { break };
             push(&mut layers, LAYER_RECOMPRESS, cn, side);
             cur = Cow::Owned(t);
         }
@@ -398,8 +413,12 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     if let Some(side) = branch_forward(&mut cur) {
         push(&mut layers, LAYER_BRANCH, cur.len(), side);
     }
-    if let Some((t, side)) = dedup_forward(&cur, &mut hints) {
-        push(&mut layers, LAYER_DEDUP, cur.len(), side);
+    if let Some((t, side)) = split_forward(threads, &cur, &mut hints) {
+        push(&mut layers, LAYER_SPLIT, cur.len(), side);
+        cur = Cow::Owned(t);
+    }
+    if let Some((id, t, side)) = dedup_forward(&cur, group_count(l, cur.len()), &mut hints) {
+        push(&mut layers, id, cur.len(), side);
         cur = Cow::Owned(t);
     }
     let cur = &cur[..];
@@ -412,11 +431,8 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
 
     // 3. groups that can be coded in parallel
     let (count, bytes) = (p.list[0].len(), p.bytes[0]);
-    let mut g = (bytes / l.group).min(l.max_groups);
-    if mixing && g > 4 && g > bytes >> 23 {
-        g = (bytes >> 23).max(4);
-    }
-    p.groups[0] = if count > 0 { g.max(1) } else { 0 };
+    let g = group_count(l, bytes);
+    p.groups[0] = if count > 0 { g } else { 0 };
     if mixing && g > 1 {
         // learn once, then fork: a twelfth of the data, 256 KB to 2 MB
         p.warm = (count / 12).clamp(8, 64);
@@ -468,7 +484,8 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     }
     let mut out = Vec::with_capacity(total + HEADER_MAX);
     let memory = p.memory_mib(n as u64, &layers, scratch);
-    Header { level, flags: 0, content: n as u64, body: total as u64, memory }.put(&mut out);
+    let flags = if layers.iter().any(|l| l.id >= LAYER_SPLIT) { F_LAYERS } else { 0 };
+    Header { level, flags, content: n as u64, body: total as u64, memory }.put(&mut out);
     out.extend(b);
     for part in parts {
         out.extend_from_slice(part);
@@ -502,7 +519,8 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
     let mut layers = Vec::new();
     for i in 0..nl {
         let (id, org, side_len) = (r.u8()?, r.varint()?, r.varint()?);
-        if !(LAYER_RECOMPRESS..=LAYER_DEDUP).contains(&id) || org > cap || (i == 0 && org != content as u64) {
+        let last = if h.flags & F_LAYERS != 0 { LAYER_COPIES } else { LAYER_DEDUP };
+        if !(LAYER_RECOMPRESS..=last).contains(&id) || org > cap || (i == 0 && org != content as u64) {
             return BAD;
         }
         layers.push(Layer { id, org: org as usize, side_len, side: Cow::Borrowed(&[]) });
@@ -593,8 +611,10 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
         }
         let mut o = zeroed(if i > 0 { l.org } else { 0 })?;
         let to = if i > 0 { &mut o[..] } else { &mut *dst };
-        if l.id == LAYER_DEDUP {
-            dedup_inverse(&t, &l.side, to)?;
+        if l.id == LAYER_DEDUP || l.id == LAYER_COPIES {
+            dedup_inverse(l.id, &t, &l.side, to)?;
+        } else if l.id == LAYER_SPLIT {
+            split_inverse(&t, &l.side, to)?;
         } else {
             let max_scratch = (h.memory << 20).saturating_sub(content as u64 + layer_memory(&layers, i, tn));
             recompress_inverse(threads, &t, &l.side, to, max_scratch)?;

@@ -8,7 +8,9 @@ use scheat::{DecompressOptions, Error, Options};
 fn damaged_archives() {
     let Some(dir) = testdata() else { return };
     let mut rng = Rng(88172645463325252);
-    for name in ["office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml"] {
+    for name in
+        ["office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "copies.gz"]
+    {
         let sample = load(&dir.join("samples").join(name));
         let limits = DecompressOptions::new().threads(2).max_output(sample.len() as u64 * 4 + 1000);
         for level in [1, 4, 7] {

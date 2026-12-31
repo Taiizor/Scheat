@@ -328,6 +328,8 @@ pub(crate) struct Df {
     hdr_t: HuffTable,
     lit_t: HuffTable,
     dist_t: HuffTable,
+    /// For the fixed code, built once: random data often asks for it.
+    fixed: Option<(HuffTable, HuffTable)>,
     pred: Pred,
     tok: Vec<Token>,
 }
@@ -386,7 +388,7 @@ fn copy_back(raw: &mut Vec<u8>, dist: usize, len: usize) {
 
 impl Df {
     pub(crate) fn new() -> Df {
-        Df { hdr_t: boxed(0), lit_t: boxed(0), dist_t: boxed(0), pred: Pred::new(), tok: Vec::new() }
+        Df { hdr_t: boxed(0), lit_t: boxed(0), dist_t: boxed(0), fixed: None, pred: Pred::new(), tok: Vec::new() }
     }
 
     /// Decodes the raw deflate stream at the start of `b`. Returns false if it is not a
@@ -416,17 +418,24 @@ impl Df {
             } else {
                 let (mut ll, mut dl) = ([0; 288], [0; 32]);
                 k.hbit = r.pos;
-                if k.kind == 1 {
-                    fixed_lens(&mut ll, &mut dl);
-                } else if !read_header(&mut self.hdr_t, &mut r, &mut ll, &mut dl) {
-                    return false;
-                }
+                let (lit_t, dist_t) = if k.kind == 1 {
+                    let (l, d) = self.fixed.get_or_insert_with(|| {
+                        let (mut l, mut d) = (boxed(0), boxed(0));
+                        fixed_lens(&mut ll, &mut dl);
+                        huff_table(&mut l, &ll);
+                        huff_table(&mut d, &dl);
+                        (l, d)
+                    });
+                    (&*l, &*d)
+                } else {
+                    if !read_header(&mut self.hdr_t, &mut r, &mut ll, &mut dl) || !huff_table(&mut self.lit_t, &ll) || !huff_table(&mut self.dist_t, &dl) {
+                        return false;
+                    }
+                    (&self.lit_t, &self.dist_t)
+                };
                 k.hlen = r.pos - k.hbit;
-                if !huff_table(&mut self.lit_t, &ll) || !huff_table(&mut self.dist_t, &dl) {
-                    return false;
-                }
                 loop {
-                    let x = self.lit_t[r.peek(TBITS) as usize];
+                    let x = lit_t[r.peek(TBITS) as usize];
                     if x == 0 {
                         return false;
                     }
@@ -443,7 +452,7 @@ impl Df {
                         p.tok.push(0);
                     } else {
                         let l = LBASE[s - 257] as u32 + r.get(LEXT[s - 257] as u32);
-                        let x = self.dist_t[r.peek(TBITS) as usize];
+                        let x = dist_t[r.peek(TBITS) as usize];
                         let s = x as usize >> 4;
                         if x == 0 || s > 29 {
                             return false;

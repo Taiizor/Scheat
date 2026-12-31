@@ -10,6 +10,7 @@ use crate::gif::*;
 use crate::jpeg::*;
 use crate::media::*;
 use crate::thread::*;
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -337,7 +338,9 @@ static STARTS: [bool; 256] = {
 
 /// Failed attempts are normal, but crafted data must not make them quadratic: after a
 /// budget proportional to the input is used up, only the streams found so far count.
-fn scan(b: &[u8], max_out: usize) -> Res<Vec<Stream>> {
+/// `parts`: where streams may start; in later passes only in what the pass before has
+/// unpacked.
+fn scan(b: &[u8], parts: &[Range<usize>], max_out: usize) -> Res<Vec<Stream>> {
     let n = b.len();
     let mut st = Vec::new();
     let mut d = Df::new();
@@ -345,8 +348,18 @@ fn scan(b: &[u8], max_out: usize) -> Res<Vec<Stream>> {
     let (mut total, mut ihdr, mut in_gif) = (0, 0, false);
     let mut budget = n as i64 * 8 + (64 << 20);
     let mut b64_from = 0; // no base64 starts before this position
-    let mut i = 0;
-    while i + 8 < n && total < max_out && budget > 0 {
+    let (mut i, mut parts) = (0, parts);
+    while total < max_out && budget > 0 {
+        while parts.first().is_some_and(|p| i >= p.end) {
+            parts = &parts[1..];
+        }
+        i = i.max(match parts.first() {
+            Some(p) => p.start,
+            None => break,
+        });
+        if i + 8 >= n {
+            break;
+        }
         let h = &b[i..];
         let (c0, c1) = (h[0], h[1]);
         let b64_start = i >= b64_from && is_b64(c0) && (i == 0 || !is_b64(b[i - 1]));
@@ -779,8 +792,17 @@ fn code_plan(c: &mut Rc, st: &mut Vec<Stream>) -> Res<()> {
 /// Returns the transformed data and the side information, or `None` if there is nothing
 /// to do (then the hints are only valid if there were none before). `max_scratch` is raised
 /// to the extra memory that the most demanding stream needs to be rebuilt.
-pub(crate) fn recompress_forward(threads: usize, b: &[u8], max_out: usize, h: &mut Hints, max_scratch: &mut u64) -> Res<Option<(Vec<u8>, Vec<u8>)>> {
-    let mut st = scan(b, max_out)?;
+/// `fresh`: where streams may start; receives the same for the next pass.
+#[allow(clippy::type_complexity)]
+pub(crate) fn recompress_forward(
+    threads: usize,
+    b: &[u8],
+    max_out: usize,
+    h: &mut Hints,
+    fresh: &mut Vec<Range<usize>>,
+    max_scratch: &mut u64,
+) -> Res<Option<(Vec<u8>, Vec<u8>)>> {
+    let mut st = scan(b, fresh, max_out)?;
     if st.is_empty() {
         return Ok(None);
     }
@@ -822,10 +844,12 @@ pub(crate) fn recompress_forward(threads: usize, b: &[u8], max_out: usize, h: &m
     let ed: Vec<Edit> = st.iter().map(|s| Edit { at: s.org, del: s.orglen, ins: s.n }).collect();
     h.remap(&ed);
     let (mut out, mut at) = (Vec::new(), 0);
+    fresh.clear();
     for s in &mut st {
         out.extend_from_slice(&b[at..s.org]);
         let o = out.len();
         out.append(&mut s.raw);
+        fresh.push(o..out.len());
         at = s.org + s.orglen;
         if s.row != 0 {
             h.add_pixels(o + s.n / (s.row as usize + 1), out.len(), s.row as usize, s.bpp as usize);
@@ -985,7 +1009,7 @@ mod tests {
     fn nothing_to_do() {
         let (mut h, mut coef) = (Hints::default(), 0);
         for b in [&b""[..], b"PK\x03\x04", &[0; 5000]] {
-            assert!(matches!(recompress_forward(1, b, 1 << 20, &mut h, &mut coef), Ok(None)));
+            assert!(matches!(recompress_forward(1, b, 1 << 20, &mut h, &mut std::iter::once(0..b.len()).collect(), &mut coef), Ok(None)));
         }
         assert!(recompress_inverse(1, b"abc", b"", &mut [0; 3], 0).is_err());
     }

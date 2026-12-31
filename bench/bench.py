@@ -163,9 +163,12 @@ def sizes(args):
     last = time.time()
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         futures = {ex.submit(round_trip, p, CORPUS / k): (p, k) for p, k in jobs}
-        for n, f in enumerate(cf.as_completed(futures)):
+        for f in cf.as_completed(futures):
             p, k = futures[f]
-            r["sizes"].setdefault(p, {})[k] = f.result()[0]
+            try:
+                r["sizes"].setdefault(p, {})[k] = f.result()[0]
+            except Exception as e:
+                print(f"FAILED {p} on {k}: {e}", flush=True)
             if time.time() - last > 20:
                 store(r)
                 last = time.time()

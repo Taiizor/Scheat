@@ -122,3 +122,58 @@ Also keep in mind:
                ("scheat -9", f"best of {len(RIVALS)} other programs, chosen per category"))
     path.write_text("\n".join(out) + "\n")
     print("wrote", path)
+    for lang, name in (("en", "README.md"), ("tr", "README.tr.md")):
+        readme(r, path.parent.parent / name, lang)
+
+TEXT = {
+    "en": {
+        "alt": "Chart: compressed size of everyday files, scheat -9 next to the best other program",
+        "summary": "On {n} public files ({mb} MB) that were never used during development, `scheat -9` needs **{d9} space** than the best of "
+                   "{rivals} other programs ({best}), and the default level 5 needs {d5}. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)",
+        "less": "{:.0f} % less", "more": "{:.0f} % more",
+        "head": ["Level", "Good for", "Size", "Compress", "Decompress", "Memory"],
+        "use": ["storing, with checksum and directory", "very quick, never looks inside files", "quick, looks inside files", "daily backups", "a bit smaller",
+                "**default**: smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget", "archives", "long-term archives", "the smallest result, patience required"],
+        "note": "Size in percent of the original, MB/s with one thread, for {files} ({mb} MB) on a virtual server; for comparison, `xz -9e`: {xz}. Levels 1-5 include "
+                "decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads."},
+    "tr": {
+        "alt": "Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi",
+        "summary": "Geliştirme sırasında hiç kullanılmamış {n} açık dosyada ({mb} MB) `scheat -9`, diğer {rivals} programın en iyisinden ({best}) **{d9} yer** kaplıyor; "
+                   "varsayılan 5. düzey ise {d5}. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)",
+        "less": "%{:.0f} daha az", "more": "%{:.0f} daha çok",
+        "head": ["Düzey", "Ne için?", "Boyut", "Sıkıştırma", "Açma", "Bellek"],
+        "use": ["yalnız saklama; sağlama değeri ve klasör desteğiyle", "çok hızlı, dosyaların içine bakmaz", "hızlı, dosyaların içine bakar", "günlük yedekler", "biraz daha küçük",
+                "**varsayılan**: xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
+        "note": "Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; {files} dosyalarında ({mb} MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: {xz}. "
+                "1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır."}}
+
+def readme(r, path, lang):
+    """Replaces the measured parts of a README, between <!-- bench:x --> and <!-- /bench:x -->."""
+    t, files, sizes, speed = TEXT[lang], r["files"], r["sizes"], r["speed"]
+    every = [f for f in files if f.startswith("everyday/")]
+    total = lambda p: sum(sizes[p][f] for f in every)
+    best = min(RIVALS, key=total)
+    def versus(p):
+        d = 100 - 100 * total(p) / total(best)
+        return t["less" if d >= 0 else "more"].format(abs(d))
+    summary = ('<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everyday-dark.svg">\n'
+               f'  <img src="docs/images/everyday-light.svg" alt="{t["alt"]}">\n</picture>\n\n'
+               + t["summary"].format(n=len(every), mb=f"{sum(files[f] for f in every) / 1e6:.0f}", d9=versus("scheat -9"), d5=versus("scheat -5"),
+                                     rivals=len(RIVALS), best=f"`{best}`"))
+    parts = {"summary": summary}
+    if all(p in speed for p in OURS):
+        def cells(p):
+            x = speed[p]
+            size = 100 * sum(sizes[p][f] for f in x["set"].split(",")) / x["bytes"]
+            digits = lambda v: f"{v:.0f}" if v >= 20 else f"{v:.1f}"
+            return [f"{size:.1f} %" if lang == "en" else f"%{size:.1f}", digits(x["compress"]), digits(x["decompress"]), f"{max(x['compress_mem'], x['decompress_mem']):.0f} MiB"]
+        x = speed["scheat -9"]
+        c = cells("xz -9e")
+        parts["levels"] = table(t["head"], [[l, t["use"][l]] + cells(p) for l, p in enumerate(OURS)], [":-:", ":--"] + ["--:"] * 4) + "\n\n" + \
+            t["note"].format(files=", ".join(f"`{f.split('/')[1]}`" for f in x["set"].split(",")), mb=mb(x["bytes"]), xz=f"{c[0]}, {c[1]}, {c[2]}")
+    s = path.read_text()
+    for k, v in parts.items():
+        a, b = f"<!-- bench:{k} -->", f"<!-- /bench:{k} -->"
+        i, j = s.index(a) + len(a), s.index(b)
+        s = s[:i] + "\n" + v + "\n" + s[j:]
+    path.write_text(s)

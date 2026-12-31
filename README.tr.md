@@ -16,7 +16,8 @@ Alışılmış sıkıştırıcılar PDF, Word, Excel, PNG veya JPEG dosyalarınd
 dosyaların içi zaten sıkışıktır. Scheat onları açar, gerçek içeriklerini modeller ve açarken **bit bit
 aynısını** geri kurar.
 
-@@SUMMARY_TR@@
+<!-- bench:summary -->
+<!-- /bench:summary -->
 
 - **İçine baktığı türler:** ZIP ve ZIP tabanlı her şey (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF,
   PNG, gzip, JPEG, GIF ve base64; iç içe olsalar bile.
@@ -70,7 +71,8 @@ Girdi dosyaları asla silinmez, `--force` verilmedikçe hiçbir şeyin üzerine 
 
 ### Hangi düzey?
 
-@@LEVELS_TR@@
+<!-- bench:levels -->
+<!-- /bench:levels -->
 
 Açmak da yaklaşık sıkıştırmak kadar bellek ister. İş parçacığı sayısı sonucu hiçbir zaman değiştirmez.
 

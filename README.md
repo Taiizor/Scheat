@@ -16,7 +16,8 @@ Ordinary compressors give up on PDF, Word, Excel, PNG or JPEG files, because the
 compressed inside. Scheat takes them apart, models their real content, and puts them back together
 **bit for bit** when you decompress.
 
-@@SUMMARY@@
+<!-- bench:summary -->
+<!-- /bench:summary -->
 
 - **Looks inside** ZIP and everything built on it (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF, PNG,
   gzip, JPEG, GIF and base64, even when nested.
@@ -68,7 +69,8 @@ Inputs are never deleted and nothing is overwritten without `--force`. See `sche
 
 ### Which level?
 
-@@LEVELS@@
+<!-- bench:levels -->
+<!-- /bench:levels -->
 
 Decompression uses about as much memory as compression. The number of threads never changes the
 result.

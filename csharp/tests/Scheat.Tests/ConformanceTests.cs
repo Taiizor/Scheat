@@ -34,4 +34,10 @@ public class ConformanceTests
             Check.Equal(data, ScheatCodec.Decompress(c, Check.Threads(1)), $"{name}.{v.Level}");
         }
     }
+
+    /// <summary>Archives of earlier versions must stay readable.</summary>
+    [Theory]
+    [InlineData("program.exe", 3), InlineData("program.exe", 7), InlineData("mixed.bin", 7)]
+    public void ReadsOldArchives(string name, int level) =>
+        Check.Equal(TestData.Sample(name), ScheatCodec.Decompress(TestData.Load("old", $"{name}.{level}.scheat")), $"{name}.{level}");
 }

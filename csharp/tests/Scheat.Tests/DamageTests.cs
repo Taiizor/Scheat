@@ -10,6 +10,7 @@ public class DamageTests
     [Theory]
     [InlineData("office.zip"), InlineData("document.pdf"), InlineData("mixed.bin"), InlineData("photo_prog.jpg"), InlineData("chart.gif")]
     [InlineData("stereo24.wav"), InlineData("program.exe"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("photo.bmp")]
+    [InlineData("machine.bin"), InlineData("copies.gz")]
     public void DamagedArchives(string name)
     {
         byte[] data = TestData.Sample(name);
@@ -18,7 +19,7 @@ public class DamageTests
         for (int level = 1; level <= 7; level += 3)
         {
             byte[] c = ScheatCodec.Compress(data, new ScheatOptions { Level = level, Threads = 2 });
-            for (int r = 0; r < (level < 6 ? 25 : 10); r++)
+            for (int r = 0; r < (name == "copies.gz" ? 5 : level < 6 ? 25 : 10); r++) /* copies.gz expands a lot */
             {
                 byte[] t = (byte[])c.Clone();
                 if (r % 5 == 0) t = t[..rng.Next(c.Length)];
@@ -31,9 +32,26 @@ public class DamageTests
         }
     }
 
+    /// <summary>The side information of layer 5 is short: hit it, not the data.</summary>
+    [Fact]
+    public void DamagedCopies()
+    {
+        byte[] c = TestData.Load("extra", "copies.scheat"), good = ScheatCodec.Decompress(c);
+        Rng rng = new();
+        for (int r = 0; r < 300; r++)
+        {
+            int at = rng.Next(900);
+            byte bit = (byte)(1u << rng.Next(8));
+            c[at] ^= bit;
+            byte[]? d = Check.Decompress(c, Check.Threads(1));
+            if (d != null) Check.Equal(good, d, $"round {r}: undetected damage");
+            c[at] ^= bit;
+        }
+    }
+
     /// <summary>The checksums hide most damage from the decoders. Repairing the one of the header lets them see it.</summary>
     [Theory]
-    [InlineData("office.zip"), InlineData("photo_prog.jpg"), InlineData("photo.jpg"), InlineData("chart.gif"), InlineData("stereo24.wav"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("image16.raw")]
+    [InlineData("office.zip"), InlineData("photo_prog.jpg"), InlineData("photo.jpg"), InlineData("chart.gif"), InlineData("stereo24.wav"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("image16.raw"), InlineData("machine.bin")]
     public void DamagedHeadersWithValidChecksums(string name)
     {
         byte[] data = TestData.Sample(name);
@@ -68,10 +86,10 @@ public class DamageTests
             byte[] g = new byte[400];
             for (int i = 0; i < g.Length; i++) g[i] = (byte)rng.Next();
             "SCHT\x17"u8.CopyTo(g);
-            g[5] = (byte)(rng.Next() & 3);
+            g[5] = (byte)(rng.Next() & 7);
             if (validHeader)
             { /* content below 16 KB, body as long as the data, 1 GB of memory */
-                g[5] &= 1;
+                g[5] &= 5;
                 g[6] |= 128; g[7] &= 127;
                 int body = g.Length - 14;
                 g[8] = (byte)(body & 127 | 128); g[9] = (byte)(body >> 7);

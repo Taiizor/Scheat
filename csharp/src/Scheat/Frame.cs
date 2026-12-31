@@ -21,13 +21,14 @@ internal static unsafe class Frame
     public const int HEADER_MAX = 32;
     public const int F_ARCHIVE = 1;
     private const int F_STORED = 2;
+    private const int F_LAYERS = 4;         /* has layers that versions before 1.2 do not know */
     private const uint FORMAT_VERSION = 1;
     private const long T_MAX = 1L << 31;    /* transformed data of one frame */
     private const long SIG_GROUP = 1 << 20;
     private const int MAX_GROUPS = 256, MAX_LAYERS = 8, TAB_BITS_MAX = 22;
     private const long MEMORY_MAX = 65536;  /* MiB; far more than any valid frame needs */
     private const int CODEC_LZ = 0, CODEC_LITE = 1, CODEC_FULL = 2, CODEC_MAX = 3;
-    private const int LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = 3;
+    private const int LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = Dedup.LONG, LAYER_SPLIT = 4, LAYER_COPIES = Dedup.COPIES;
 
     private readonly record struct Level(int Codec, int Effort, int TabBits, bool Recompress, bool Signals, bool Dedup, long Group, int MaxGroups, int Frame);
     private static readonly Level[] LEVELS = [
@@ -37,9 +38,9 @@ internal static unsafe class Frame
         new(CODEC_LZ,   2,  0,   true,  false, true,  4 << 20,  64,    64 << 20),
         new(CODEC_LZ,   3,  0,   true,  true,  true,  8 << 20,  64,    64 << 20),
         new(CODEC_LZ,   4,  0,   true,  true,  true,  8 << 20,  64,    64 << 20),
-        new(CODEC_LZ,   5,  0,   true,  true,  true,  16 << 20, 64,    128 << 20),
-        new(CODEC_LITE, 0,  18,  true,  true,  true,  1 << 19,  16,    128 << 20),
-        new(CODEC_FULL, 0,  18,  true,  true,  true,  1 << 19,  16,    128 << 20),
+        new(CODEC_LZ,   5,  0,   true,  true,  true,  16 << 20, 64,    256 << 20),
+        new(CODEC_LITE, 0,  18,  true,  true,  true,  1 << 19,  32,    256 << 20),
+        new(CODEC_FULL, 0,  18,  true,  true,  true,  1 << 19,  32,    256 << 20),
         new(CODEC_FULL, 0,  19,  true,  true,  true,  4 << 20,  8,     256 << 20),
         new(CODEC_MAX,  0,  20,  true,  true,  true,  1 << 30,  1,     512 << 20),
     ];
@@ -223,7 +224,7 @@ internal static unsafe class Frame
         if (p + 2 > n) return ScheatErrorCode.Truncated;
         ulong x = Xxh64(b[..p]);
         if (b[p] != (x & 255) || b[p + 1] != (x >> 8 & 255)) return ScheatErrorCode.Corrupt;
-        if ((h.Flags & ~(F_ARCHIVE | F_STORED)) != 0) return ScheatErrorCode.Version; /* features we do not know */
+        if ((h.Flags & ~(F_ARCHIVE | F_STORED | F_LAYERS)) != 0) return ScheatErrorCode.Version; /* features we do not know */
         if (h.Level > 9 || v[0] > FRAME_MAX || v[2] > MEMORY_MAX) return ScheatErrorCode.Corrupt;
         h.Content = v[0];
         h.Body = v[1];
@@ -261,6 +262,14 @@ internal static unsafe class Frame
         return content + Math.Max(m, stage + scratch);
     }
 
+    /// <summary>Groups for that many bytes of general data.</summary>
+    private static long GroupCount(in Level L, long bytes)
+    {
+        long G = Math.Min(bytes / L.Group, L.MaxGroups);
+        if (L.Codec != CODEC_LZ && G > 4) G = Math.Min(G, Math.Max((bytes >> 23) & ~3L, 4)); /* 8 MB each; a multiple of 4 keeps 2 or 4 threads busy to the end */
+        return Math.Max(G, 1);
+    }
+
     /// <summary>Appends src[0, n) to o as one frame.</summary>
     public static void Compress(Env e, byte[] src, int n, int level, bool recompress, int flags, Buf o)
     {
@@ -275,13 +284,14 @@ internal static unsafe class Frame
         byte[] cur = src;                           /* never written unless `owned` */
         bool owned = false;
         long scratch = 0;
+        Part[] fresh = [new(0, n)];
         long cap = Math.Min(T_MAX, (long)n * 64 + (64 << 20) + SEG); /* the decoder refuses anything larger */
         if (L.Recompress && recompress)
         {
             for (int depth = 0; depth < 3 && cn < cap; depth++)
             {
                 Buf t = new(), side = new();
-                if (!Recompress.Forward(e, cur, cn, Math.Min(1 << 30, cap - cn), t, side, hints, ref scratch)) break;
+                if (!Recompress.Forward(e, cur, cn, Math.Min(1 << 30, cap - cn), t, side, hints, ref fresh, ref scratch)) break;
                 layer[nl++] = new Layer(LAYER_RECOMPRESS, cn, side.B, 0, side.N);
                 cur = t.B;
                 cn = t.N;
@@ -294,12 +304,22 @@ internal static unsafe class Frame
             byte[]? t = Branch.Forward(cur, cn, owned, side);
             if (t != null) { layer[nl++] = new Layer(LAYER_BRANCH, cn, side.B, 0, side.N); cur = t; }
         }
+        {
+            Buf t = new(), side = new();
+            if (Split.Forward(e, cur, cn, t, side, hints))
+            {
+                layer[nl++] = new Layer(LAYER_SPLIT, cn, side.B, 0, side.N);
+                cur = t.B;
+                cn = t.N;
+            }
+        }
         if (L.Dedup)
         {
             Buf t = new(), side = new();
-            if (Dedup.Forward(cur, cn, t, side, hints))
+            int id = Dedup.Forward(cur, cn, GroupCount(L, cn), t, side, hints);
+            if (id != 0)
             {
-                layer[nl++] = new Layer(LAYER_DEDUP, cn, side.B, 0, side.N);
+                layer[nl++] = new Layer(id, cn, side.B, 0, side.N);
                 cur = t.B;
                 cn = t.N;
             }
@@ -322,10 +342,8 @@ internal static unsafe class Frame
         ListSegments(p);
 
         /* 3. groups that can be coded in parallel */
-        long G = p.Bytes[SEG_GEN] / L.Group;
-        if (G > L.MaxGroups) G = L.MaxGroups;
-        if (L.Codec != CODEC_LZ && G > 4 && G > p.Bytes[SEG_GEN] >> 23) G = Math.Max(p.Bytes[SEG_GEN] >> 23, 4);
-        p.Groups[SEG_GEN] = p.Cnt(SEG_GEN) != 0 ? (int)Math.Max(G, 1) : 0;
+        long G = GroupCount(L, p.Bytes[SEG_GEN]);
+        p.Groups[SEG_GEN] = p.Cnt(SEG_GEN) != 0 ? (int)G : 0;
         if (L.Codec != CODEC_LZ && G > 1)
         { /* learn once, then fork: a twelfth of the data, 256 KB to 2 MB */
             p.Warm = Math.Clamp(p.Cnt(SEG_GEN) / 12, 8, 64);
@@ -357,6 +375,7 @@ internal static unsafe class Frame
         for (int i = 0; i < nl; i++) total += layer[i].Sn;
         for (int i = 0; i < p.Njob; i++) total += p.Job[i].Out.N;
         if (total >= (long)n + 8) { StoreFrame(content, level, flags, o); return; }
+        for (int i = 0; i < nl; i++) if (layer[i].Id >= LAYER_SPLIT) flags |= F_LAYERS;
         o.Need(total + HEADER_MAX);
         PutHeader(o, level, flags, n, total, (PlanMemory(p, n, layer[..nl], scratch) + (1 << 20) - 1) >> 20);
         o.Put(b.Span);
@@ -401,7 +420,7 @@ internal static unsafe class Frame
         {
             uint id = r.U8();
             ulong org = r.Varint(), sn = r.Varint();
-            if (id is < LAYER_RECOMPRESS or > LAYER_DEDUP) Env.Corrupt();
+            if (id < LAYER_RECOMPRESS || id > ((h.Flags & F_LAYERS) != 0 ? LAYER_COPIES : LAYER_DEDUP)) Env.Corrupt();
             if (org > cap || sn > (ulong)n || (i == 0 && org != (ulong)content)) Env.Corrupt();
             layer[i] = new Layer((int)id, (long)org, b, 0, (int)sn);
         }
@@ -479,7 +498,8 @@ internal static unsafe class Frame
                 continue;
             }
             ArraySegment<byte> o = i != 0 ? Alloc(l.Org) : dst;
-            if (l.Id == LAYER_DEDUP) Dedup.Inverse(t, new Rd(b, l.At, l.Sn), o);
+            if (l.Id is LAYER_DEDUP or LAYER_COPIES) Dedup.Inverse(l.Id, t, b, l.At, l.Sn, o);
+            else if (l.Id == LAYER_SPLIT) Split.Inverse(t, b, l.At, l.Sn, o);
             else Recompress.Inverse(e, t, b, l.At, l.Sn, o, scratch);
             t = o;
         }

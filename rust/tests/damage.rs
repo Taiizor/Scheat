@@ -15,7 +15,8 @@ fn damaged_archives() {
         let limits = DecompressOptions::new().threads(2).max_output(sample.len() as u64 * 4 + 1000);
         for level in [1, 4, 7] {
             let good = scheat::compress(&sample, &Options::new().level(level)).unwrap();
-            for round in 0..25 {
+            // the last one expands a lot and is slow
+            for round in 0..if name == "copies.gz" { 5 } else { 25 } {
                 let mut bad = good.clone();
                 if round % 5 == 0 {
                     bad.truncate(rng.below(good.len()));
@@ -34,6 +35,23 @@ fn damaged_archives() {
     }
 }
 
+/// The side information of layer 5 is short: hit it, not the data.
+#[test]
+fn damaged_copies() {
+    let Some(dir) = testdata() else { return };
+    let mut bad = load(&dir.join("extra/copies.scheat"));
+    let good = scheat::decompress(&bad).unwrap();
+    let mut rng = Rng(7);
+    for _ in 0..300 {
+        let (at, bit) = (rng.below(900), 1 << rng.below(8));
+        bad[at] ^= bit;
+        if let Ok(out) = scheat::decompress(&bad) {
+            assert!(out == good, "wrong data");
+        }
+        bad[at] ^= bit;
+    }
+}
+
 /// Random bodies behind a valid header get past the first checks.
 #[test]
 fn garbage() {
@@ -42,7 +60,7 @@ fn garbage() {
     for round in 0..4000 {
         let body: Vec<u8> = (0..400).map(|_| if rng.below(3) == 0 { rng.below(8) as u8 } else { rng.next() as u8 }).collect();
         let content = if round % 2 == 0 { rng.below(1 << 20) } else { rng.below(3000) };
-        let data = frame(rng.below(10) as u8, rng.below(4) as u8, content as u64, 200, &body);
+        let data = frame(rng.below(10) as u8, rng.below(8) as u8, content as u64, 200, &body);
         assert!(scheat::frame_info(&data).is_ok());
         assert!(scheat::decompress_with(&data, &limits).is_err());
     }

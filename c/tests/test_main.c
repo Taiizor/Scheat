@@ -229,7 +229,8 @@ static void test_damage(void) {
             if (scheat_compress_alloc(&c, &cn, b.b, b.n, &p)) { CHECK(0, "compress"); continue; }
             uint8_t *t = malloc(cn + 1);
             scheat_dparams dp = { 2, b.n * 4 + 1000, 0 };
-            for (int r = 0; t && r < 25; r++) {
+            const int rounds = strcmp(names[k], "copies.gz") ? 25 : 5; /* expands a lot: slow */
+            for (int r = 0; t && r < rounds; r++) {
                 memcpy(t, c, cn);
                 size_t tn = cn;
                 if (r % 5 == 0) tn = rnd() % cn;
@@ -245,6 +246,24 @@ static void test_damage(void) {
         }
         free(b.b);
     }
+    /* the side information of layer 5 is short: hit it, not the data */
+    Blob z = load("extra", "copies.scheat");
+    uint8_t *good, *d;
+    size_t gn, dn;
+    CHECK(!scheat_decompress_alloc(&good, &gn, z.b, z.n, NULL) && gn == 200004, "copies.scheat");
+    for (int r = 0; r < 300; r++) {
+        const size_t at = rnd() % 900;
+        const uint8_t bit = (uint8_t)(1u << rnd() % 8);
+        z.b[at] ^= bit;
+        if (!scheat_decompress_alloc(&d, &dn, z.b, z.n, NULL)) {
+            undetected += dn != gn || memcmp(d, good, dn);
+            scheat_free(d);
+        }
+        z.b[at] ^= bit;
+        checks++;
+    }
+    scheat_free(good);
+    free(z.b);
     CHECK(!undetected, "%d damaged archives gave wrong data", undetected);
     /* crafted: 5 KB whose PNG would be rebuilt into a gigabyte although the frame holds 60 MB,
      * and streams that cost far more time than their size suggests */
@@ -263,7 +282,7 @@ static void test_damage(void) {
     for (int r = 0; r < 3000; r++) {
         for (size_t i = 0; i < sizeof g; i++) g[i] = (uint8_t)rnd();
         memcpy(g, "SCHT\x17", 5);
-        g[5] = (uint8_t)(rnd() & 3);
+        g[5] = (uint8_t)(rnd() & 7);
         uint8_t *d;
         size_t dn;
         scheat_dparams dp = { 1, 1 << 20, 0 };

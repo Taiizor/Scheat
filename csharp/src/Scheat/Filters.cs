@@ -1,4 +1,4 @@
-// Branch filter for executables, and removal of long repeats (filters.c).
+// Branch filter for ARM64 executables, and removal of long repeats (filters.c).
 // Copyright (c) 2026 Taiizor. MIT License.
 using System;
 using System.Buffers.Binary;
@@ -11,20 +11,18 @@ namespace Scheat;
 internal static class Branch
 {
     private const int X86 = 1, ARM64 = 2;
-    private readonly record struct Region(long A, long Len, int Arch);
+    private readonly record struct Region(long A, long Len);
 
-    private static void CodeX86(Span<byte> p, bool inverse)
+    /// <summary>Only for archives made before 1.2; now the split layer does this better. The encoder walked
+    /// backwards.</summary>
+    private static void InverseX86(Span<byte> p)
     {
-        int n = p.Length;
-        if (n < 5) return;
-        /* the encoder walks backwards, the decoder forwards: each sees what the other saw */
-        for (int k = 0; k <= n - 5; k++)
+        for (int i = 0; i <= p.Length - 5; i++)
         {
-            int i = inverse ? k : n - 5 - k;
             if ((p[i] & 254) == 0xe8 && ((p[i + 4] + 1) & 254) == 0)
             {
                 uint v = p[i + 1] | (uint)p[i + 2] << 8 | (uint)p[i + 3] << 16;
-                v = inverse ? v - (uint)i : v + (uint)i;
+                v -= (uint)i;
                 p[i + 1] = (byte)v;
                 p[i + 2] = (byte)(v >> 8);
                 p[i + 3] = (byte)(v >> 16);
@@ -42,7 +40,8 @@ internal static class Branch
         }
     }
 
-    /// <summary>Executable parts of the program that starts at i. Returns their number.</summary>
+    /// <summary>Executable parts of the ARM64 program that starts at i; the end of the data may cut them off. Returns
+    /// their number.</summary>
     private static int Regions(ReadOnlySpan<byte> b, long i, Span<Region> o, ref long skip)
     {
         int c = 0, max = o.Length;
@@ -52,46 +51,45 @@ internal static class Branch
         {                           /* Windows: PE */
             long pe = Le32(p, 60);
             if (pe < 64 || pe > 4096 || pe + 24 > m || !At(p, pe, "PE\0\0"u8)) return 0;
-            uint mach = Le16(p, pe + 4), ns = Le16(p, pe + 6), opt = Le16(p, pe + 20);
-            int arch = mach == 0x14c || mach == 0x8664 ? X86 : mach == 0xaa64 ? ARM64 : 0;
-            for (uint k = 0; arch != 0 && k < ns && k < 96 && c < max; k++)
+            if (Le16(p, pe + 4) != 0xaa64) return 0;
+            uint ns = Le16(p, pe + 6), opt = Le16(p, pe + 20);
+            for (uint k = 0; k < ns && k < 96 && c < max; k++)
             {
                 long s = pe + 24 + opt + 40L * k;
                 if (s + 40 > m) break;
                 long len = Le32(p, s + 16), off = Le32(p, s + 20);
-                if ((Le32(p, s + 36) & 0x20) == 0 || off > m || len > m - off) continue; /* IMAGE_SCN_CNT_CODE */
-                o[c++] = new Region(i + off, len, arch);
+                if ((Le32(p, s + 36) & 0x20) == 0 || off > m) continue; /* IMAGE_SCN_CNT_CODE */
+                o[c++] = new Region(i + off, Math.Min(len, m - off));
             }
         }
         else if (At(p, 0, "\x7f"u8) && At(p, 1, "ELF"u8) && p[5] == 1)
         { /* Linux and others: little-endian ELF */
             bool w64 = p[4] == 2;
-            uint mach = Le16(p, 18);
-            int arch = mach == 3 || mach == 62 ? X86 : mach == 183 ? ARM64 : 0;
+            if (Le16(p, 18) != 183) return 0;
             long ph = Le32(p, w64 ? 32 : 28), es = Le16(p, w64 ? 54 : 42), cnt = Le16(p, w64 ? 56 : 44);
-            for (long k = 0; arch != 0 && k < cnt && k < 64 && c < max; k++)
+            for (long k = 0; k < cnt && k < 64 && c < max; k++)
             {
                 long s = ph + es * k;
                 if (es < 32 || s + 56 > m) break;
                 uint flags = Le32(p, s + (w64 ? 4 : 24));
                 long off = Le32(p, s + (w64 ? 8 : 4)), len = Le32(p, s + (w64 ? 32 : 16));
-                if (Le32(p, s) != 1 || (flags & 1) == 0 || off > m || len > m - off) continue; /* PT_LOAD, executable */
-                o[c++] = new Region(i + off, len, arch);
+                if (Le32(p, s) != 1 || (flags & 1) == 0 || off > m) continue; /* PT_LOAD, executable */
+                o[c++] = new Region(i + off, Math.Min(len, m - off));
             }
         }
         else if (Le32(p, 0) == 0xfeedfacf)
         {                      /* macOS: 64-bit Mach-O */
-            uint cpu = Le32(p, 4), cmds = Le32(p, 16);
-            int arch = cpu == 0x01000007 ? X86 : cpu == 0x0100000c ? ARM64 : 0;
+            if (Le32(p, 4) != 0x0100000c) return 0;
+            uint cmds = Le32(p, 16);
             long s = 32;
-            for (uint k = 0; arch != 0 && k < cmds && k < 64 && c < max; k++)
+            for (uint k = 0; k < cmds && k < 64 && c < max; k++)
             {
                 if (s + 72 > m) break;
                 long l = Le32(p, s + 4);
                 if (Le32(p, s) == 0x19 && At(p, s + 8, "__TEXT\0"u8))
                 {
                     long off = Le32(p, s + 40), len = Le32(p, s + 48);
-                    if (off <= m && len <= m - off) o[c++] = new Region(i + off, len, arch);
+                    if (off <= m) o[c++] = new Region(i + off, Math.Min(len, m - off));
                 }
                 if (l < 8 || l > m - s) break;
                 s += l;
@@ -122,11 +120,9 @@ internal static class Branch
                     b = b.AsSpan(0, n).ToArray();
                     owned = true;
                 }
-                Span<byte> code = b.AsSpan((int)c[j].A, (int)c[j].Len);
-                if (c[j].Arch == X86) CodeX86(code, false);
-                else CodeArm64(code, false);
+                CodeArm64(b.AsSpan((int)c[j].A, (int)c[j].Len), false);
                 list.Varint((ulong)(c[j].A - end));
-                list.Varint((ulong)c[j].Len << 2 | (uint)c[j].Arch);
+                list.Varint((ulong)c[j].Len << 2 | ARM64);
                 end = c[j].A + c[j].Len;
                 regions++;
             }
@@ -145,7 +141,7 @@ internal static class Branch
             ulong gap = r.Varint(), v = r.Varint(), len = v >> 2;
             if (gap > n - end || len > n - end - gap) Env.Corrupt();
             Span<byte> code = b.Slice((int)(end + gap), (int)len);
-            if ((v & 3) == X86) CodeX86(code, true);
+            if ((v & 3) == X86) InverseX86(code);
             else if ((v & 3) == ARM64) CodeArm64(code, true);
             else Env.Corrupt();
             end += gap + len;
@@ -154,65 +150,90 @@ internal static class Branch
     }
 }
 
-/// <summary>Blocks are coded in parallel and cannot see each other. Copies of DEDUP_MIN bytes or more are therefore
-/// taken out first, wherever they are.</summary>
+/// <summary>Groups are coded in parallel and cannot see each other, so long copies of earlier data are taken out first.
+/// Copies the coder would find itself are better left to it, unless they are very long.</summary>
 internal static unsafe class Dedup
 {
-    private const int DEDUP_MIN = 2048;
-    private const int DEDUP_BLOCK = 64;     /* one anchor per block; matches are found at any offset */
+    /// <summary>The kinds of layer: the old layout, and the one for shorter copies.</summary>
+    public const int LONG = 3, COPIES = 5;
+    private const int DEDUP_MIN = 2048;         /* smallest copy in the old layout */
+    private const int NEAR_MIN = 8192;          /* if the coder sees the source, too: it needs few bits for a copy */
+    private const int SHORT_MIN = 256;          /* if it probably does not, or in machine code and other binary data */
+    private const int ANCHOR = 32;              /* one anchor per block of this size; matches are found at any offset */
+    private const int ALIGN = 4;                /* what is left must not lose its alignment */
 
     private static bool WorthAnchoring(byte* p)
     { /* runs and simple patterns compress well anyway */
         uint* seen = stackalloc uint[8];
         new Span<uint>(seen, 8).Clear();
         int d = 0;
-        for (int i = 0; i < DEDUP_BLOCK; i++)
+        for (int i = 0; i < ANCHOR; i++)
         {
             uint m = 1u << (p[i] & 31);
             d += (seen[p[i] >> 5] & m) == 0 ? 1 : 0;
             seen[p[i] >> 5] |= m;
         }
-        return d >= 12;
+        return d >= 8;
     }
-    /// <summary>False: nothing to do.</summary>
-    public static bool Forward(byte[] data, int size, Buf o, Buf side, Hints h)
+    private static bool IsText(byte* p)
+    {
+        int t = 0;
+        for (int i = 0; i < ANCHOR; i++) t += p[i] is (>= 32 and < 127) or 10 or 13 or 9 ? 1 : 0;
+        return t >= ANCHOR - ANCHOR / 8;
+    }
+    /// <summary>Copies in the new layout.</summary>
+    private sealed class Model
+    {
+        private readonly NumModel _gap = new(), _len = new(), _dist = new();
+        private readonly Prob[] _same = Prob.New(1);
+        private uint _last;
+
+        /// <summary>len: in units of ALIGN beyond SHORT_MIN.</summary>
+        public void Code(Rc c, ref uint gap, ref uint len, ref uint dist)
+        {
+            gap = c.Num(_gap, gap);
+            len = c.Num(_len, len);
+            if (!c.Prob(ref _same[0], dist == _last)) _last = c.Num(_dist, dist);
+            dist = _last;
+        }
+    }
+
+    /// <summary>Returns the kind of layer, 0: nothing to do. groups: how many the coder will probably form.</summary>
+    public static int Forward(byte[] data, int size, long groups, Buf o, Buf side, Hints h)
     {
         long n = size;
-        if (n < 2 * DEDUP_MIN) return false;
+        if (n < 2 * DEDUP_MIN) return 0;
         int bits = 10;
-        while (bits < 22 && (long)DEDUP_BLOCK << bits < 2 * n) bits++;
+        while (bits < 23 && (long)ANCHOR << bits < 2 * n) bits++;
         uint[] tab = new uint[1 << bits];                           /* block number + 1 */
+        long zone = groups > 1 ? n / groups + 1 : n;
         const uint mul = 0x2F0B4C47u;
         uint top = 1, roll = 0;
-        for (int i = 1; i < DEDUP_BLOCK; i++) top *= mul;
-        Edit[] ed = new Edit[64];
-        int ne = 0;
+        for (int i = 1; i < ANCHOR; i++) top *= mul;
+        System.Collections.Generic.List<(long At, long Src, long Len)> copies = [];
+        int layer = LONG;
         long done = 0, pos = 0, quiet = 0;                          /* quiet: no lookups before this position */
-        Buf list = new();
         bool fresh = true;
         fixed (byte* b = data)
         {
-            while (pos + DEDUP_BLOCK <= n)
+            while (pos + ANCHOR <= n)
             {
-                if (fresh) { roll = 0; for (int i = 0; i < DEDUP_BLOCK; i++) roll = roll * mul + b[pos + i] + 1; fresh = false; }
+                if (fresh) { roll = 0; for (int i = 0; i < ANCHOR; i++) roll = roll * mul + b[pos + i] + 1; fresh = false; }
                 ref uint slot = ref tab[roll * 0x9E3779B1u >> (32 - bits)];
                 if (slot != 0 && pos >= quiet)
                 {
-                    long src = (long)(slot - 1) * DEDUP_BLOCK, a = pos, dist = pos - src; /* source and copy must not overlap */
-                    if (dist >= DEDUP_MIN && MatchLen(b + src, b + pos, DEDUP_BLOCK) == DEDUP_BLOCK)
+                    long src = (long)(slot - 1) * ANCHOR, a = pos, dist = pos - src; /* source and copy must not overlap */
+                    if (dist >= DEDUP_MIN && MatchLen(b + src, b + pos, ANCHOR) == ANCHOR)
                     {
-                        long l = DEDUP_BLOCK;
-                        while (l < dist && pos + l < n && b[src + l] == b[pos + l]) l++;
+                        long l = MatchLen(b + src, b + pos, (int)Math.Min(dist, n - pos));
                         while (l < dist && a > done && src > 0 && b[src - 1] == b[a - 1]) { a--; src--; l++; }
+                        l -= l % ALIGN;
+                        long min = zone < n && (src / zone != a / zone || !IsText(b + pos)) ? SHORT_MIN : NEAR_MIN;
                         /* pictures and sound lose their geometry if parts disappear */
-                        bool hinted = h.N != 0 && h.At(a, a + Math.Min(l, SEG), out _);
-                        if (l >= DEDUP_MIN && (!hinted || l >= 4 * SEG))
+                        if (l >= min && (l >= 4 * SEG || h.N == 0 || !h.At(a, a + Math.Min(l, SEG), out _)))
                         {
-                            list.Varint((ulong)(a - done));
-                            list.Varint((ulong)(l - DEDUP_MIN));
-                            list.Varint((ulong)(a - src));
-                            if (ne == ed.Length) Array.Resize(ref ed, ne * 2);
-                            ed[ne++] = new Edit(a, l, 0);
+                            copies.Add((a, src, l));
+                            if (l < DEDUP_MIN) layer = COPIES;
                             pos = done = a + l;
                             fresh = true;
                             continue;
@@ -220,32 +241,74 @@ internal static unsafe class Dedup
                         quiet = a + l;                              /* do not measure the same match again */
                     }
                 }
-                if (pos % DEDUP_BLOCK == 0 && WorthAnchoring(b + pos)) slot = (uint)(pos / DEDUP_BLOCK) + 1;
-                if (pos + DEDUP_BLOCK < n) roll = (roll - (b[pos] + 1u) * top) * mul + b[pos + DEDUP_BLOCK] + 1;
+                if (pos % ANCHOR == 0 && WorthAnchoring(b + pos)) slot = (uint)(pos / ANCHOR) + 1;
+                if (pos + ANCHOR < n) roll = (roll - (b[pos] + 1u) * top) * mul + b[pos + ANCHOR] + 1;
                 pos++;
             }
         }
-        if (ne == 0) return false;
+        if (copies.Count == 0) return 0;
+        Edit[] ed = new Edit[copies.Count];
+        Rc c = Rc.StartEnc();
+        Model m = new();
         long p = 0;
-        for (int i = 0; i < ne; i++) { o.Put(data.AsSpan((int)p, (int)(ed[i].At - p))); p = ed[i].At + ed[i].Del; }
-        o.Put(data.AsSpan((int)p, (int)(n - p)));
-        side.Varint((ulong)ne);
-        side.Put(list.Span);
-        h.Remap(ed.AsSpan(0, ne));
-        return true;
-    }
-    /// <summary>Writes exactly o.Length bytes.</summary>
-    public static void Inverse(ReadOnlySpan<byte> t, Rd r, Span<byte> o)
-    {
-        ulong n = (ulong)t.Length, org = (ulong)o.Length, at = 0, p = 0;
-        for (ulong k = r.Varint(); k != 0; k--)
+        side.Varint((ulong)ed.Length);
+        for (int i = 0; i < ed.Length; i++)
         {
-            ulong gap = r.Varint(), len = r.Varint() + DEDUP_MIN, dist = r.Varint();
+            (long at, long src, long len) = copies[i];
+            o.Put(data.AsSpan((int)p, (int)(at - p)));
+            if (layer == COPIES)
+            {
+                uint gap = (uint)(at - p), units = (uint)((len - SHORT_MIN) / ALIGN), dist = (uint)(at - src);
+                m.Code(c, ref gap, ref units, ref dist);
+            }
+            else
+            {
+                side.Varint((ulong)(at - p));
+                side.Varint((ulong)(len - DEDUP_MIN));
+                side.Varint((ulong)(at - src));
+            }
+            ed[i] = new Edit(at, len, 0);
+            p = at + len;
+        }
+        o.Put(data.AsSpan((int)p, (int)(n - p)));
+        if (layer == COPIES) { c.Finish(); side.Put(c.Out.Span); }
+        h.Remap(ed);
+        return layer;
+    }
+    /// <summary>side[start, start + sn): the side information. Writes exactly o.Length bytes.</summary>
+    public static void Inverse(int layer, ReadOnlySpan<byte> t, byte[] side, int start, int sn, Span<byte> o)
+    {
+        Rd r = new(side, start, sn);
+        ulong n = (ulong)t.Length, org = (ulong)o.Length, at = 0, p = 0, count = r.Varint();
+        Rc? c = null;
+        Model m = new();
+        if (layer == COPIES)
+        {
+            if (count > org / SHORT_MIN) Env.Corrupt();
+            int left = r.Left;
+            c = Rc.StartDec(side, r.Bytes((ulong)left), left);
+        }
+        for (ulong k = count; k != 0; k--)
+        {
+            ulong gap, len, dist;
+            if (c != null)
+            {
+                uint g = 0, l = 0, d = 0;
+                m.Code(c, ref g, ref l, ref d);
+                (gap, len, dist) = (g, (ulong)l * ALIGN + SHORT_MIN, d);
+            }
+            else
+            {
+                gap = r.Varint();
+                len = r.Varint() + DEDUP_MIN;
+                dist = r.Varint();
+                if (len < DEDUP_MIN) Env.Corrupt();
+            }
             if (gap > n - p || gap > org - at) Env.Corrupt();
             t.Slice((int)p, (int)gap).CopyTo(o[(int)at..]);
             at += gap;
             p += gap;
-            if (len < DEDUP_MIN || len > org - at || dist > at || dist < len) Env.Corrupt();
+            if (len > org - at || dist > at || dist < len) Env.Corrupt();
             o.Slice((int)(at - dist), (int)len).CopyTo(o[(int)at..]);
             at += len;
         }

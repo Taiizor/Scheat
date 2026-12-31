@@ -13,7 +13,7 @@
 #define F_LAYERS 4u                             /* has layers that versions before 1.2 do not know */
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
 #define T_MAX ((u64)1 << 21)                    /* small inputs that expand a lot are only slow, not interesting */
-#define GROUP(L) ((L)->group >> 8)              /* several groups in small inputs, too */
+#define GROUP(L) ((L)->group > (512u * SEG) ? (L)->group >> 8 : 2 * SEG) /* several groups in small inputs, too; never less than a segment */
 #else
 #define T_MAX ((u64)1 << 31)                    /* transformed data of one frame */
 #define GROUP(L) ((L)->group)

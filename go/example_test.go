@@ -23,7 +23,7 @@ func Example() {
 		log.Fatal(err)
 	}
 	fmt.Println(len(text), "->", len(packed), "->", len(original))
-	// Output: 4300 -> 103 -> 4300
+	// Output: 4300 -> 105 -> 4300
 }
 
 func ExampleCompress_level() {

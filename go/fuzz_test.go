@@ -92,7 +92,8 @@ func FuzzStreams(f *testing.F) {
 		var h hints
 		scratch, used := uint64(0), netUsed.Load()
 		if err := protect(func() {
-			recompressForward(1, b, 1<<24, &h, &scratch)
+			fresh := []span{{0, len(b)}}
+			recompressForward(1, b, 1<<24, &h, &fresh, &scratch)
 			h.scan(b)
 			h.sort()
 		}); err != nil {

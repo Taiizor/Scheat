@@ -7,12 +7,13 @@ SECONDS_EACH=$2
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p corpus/decompress corpus/roundtrip findings
 find "$ROOT/testdata/vectors" -name '*.scheat' -size -20k -exec cp {} corpus/decompress/ \;
+cp "$ROOT/testdata/extra/copies.scheat" corpus/decompress/
 for f in "$ROOT"/testdata/samples/*; do
     for level in 2 5 6; do # the first byte of an input selects the level
         { printf '%b' "\\0$level"; head -c 9000 "$f"; } > "corpus/roundtrip/$level-$(basename "$f")"
     done
 done
-{ printf '\\005'; tail -c 9000 "$ROOT/testdata/samples/machine.bin"; } > corpus/roundtrip/machine-end
+{ printf '\005'; tail -c 9000 "$ROOT/testdata/samples/machine.bin"; } > corpus/roundtrip/machine-end
 common="-max_total_time=$SECONDS_EACH -rss_limit_mb=4000 -timeout=60 -print_final_stats=1"
 status=0
 # shellcheck disable=SC2086

@@ -181,9 +181,19 @@ func TestNested(t *testing.T) {
 	roundtrip(t, src, &Options{Level: 2, Threads: 2}, "nested.gz")
 }
 
+// Archives of earlier versions must stay readable.
+func TestOldArchives(t *testing.T) {
+	for _, v := range []struct{ name, level string }{{"program.exe", "3"}, {"program.exe", "7"}, {"mixed.bin", "7"}} {
+		out, err := Decompress(load(t, "old", v.name+"."+v.level+".scheat"), nil)
+		if err != nil || !bytes.Equal(out, load(t, "samples", v.name)) {
+			t.Errorf("%s, level %s: %v", v.name, v.level, err)
+		}
+	}
+}
+
 // Damaged archives must be refused - never crash, hang or return wrong data.
 func TestDamage(t *testing.T) {
-	names := []string{"office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "extreme.jpg", "photo_rgba.png"}
+	names := []string{"office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "extreme.jpg", "photo_rgba.png", "machine.bin", "copies.gz"}
 	if testing.Short() {
 		names = names[3:6]
 	}
@@ -199,6 +209,9 @@ func TestDamage(t *testing.T) {
 			opts := &DecompressOptions{Threads: 2, MaxOutput: uint64(len(src))*4 + 1000}
 			if l == 7 { // slow, and the layers are the same
 				rounds = min(rounds, 10)
+			}
+			if name == "copies.gz" { // expands a lot
+				rounds = 5
 			}
 			for k := range rounds {
 				d := bytes.Clone(c)
@@ -240,17 +253,35 @@ func TestDamage(t *testing.T) {
 			g[i] = byte(r.Uint32())
 		}
 		copy(g, "SCHT\x17")
-		g[5] = byte(r.Uint32() & 3)
+		g[5] = byte(r.Uint32() & 7)
 		if _, err := Decompress(g, &DecompressOptions{Threads: 1, MaxOutput: 1 << 20}); err == nil {
 			t.Error("garbage accepted")
 		}
 	}
 }
 
+// The side information of layer 5 is short: hit it, not the data.
+func TestDamagedCopies(t *testing.T) {
+	c := load(t, "extra", "copies.scheat")
+	src, err := Decompress(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRand()
+	for range 300 {
+		at, bit := r.IntN(900), byte(1)<<r.IntN(8)
+		c[at] ^= bit
+		if out, err := Decompress(c, nil); err == nil && !bytes.Equal(out, src) {
+			t.Error("damaged data gave a wrong result")
+		}
+		c[at] ^= bit
+	}
+}
+
 // Damage behind the checksum of the header: the content of the frame is
 // changed and the checksums are recomputed, so that the decoder has to cope.
 func TestDamagedBody(t *testing.T) {
-	names := []string{"office.zip", "photo.png", "photo_prog.jpg", "extreme.jpg", "chart.gif", "mail.eml", "program.exe", "mixed.bin", "stereo16.wav", "photo.bmp"}
+	names := []string{"office.zip", "photo.png", "photo_prog.jpg", "extreme.jpg", "chart.gif", "mail.eml", "program.exe", "machine.bin", "mixed.bin", "stereo16.wav", "photo.bmp"}
 	if testing.Short() {
 		names = names[1:5]
 	}
@@ -418,7 +449,8 @@ func TestBatches(t *testing.T) {
 	}
 	var h hints
 	scratch := uint64(0)
-	out, side, ok := recompressForward(3, src, 1<<30, &h, &scratch)
+	fresh := []span{{0, len(src)}}
+	out, side, ok := recompressForward(3, src, 1<<30, &h, &fresh, &scratch)
 	if !ok {
 		t.Fatal("nothing found")
 	}

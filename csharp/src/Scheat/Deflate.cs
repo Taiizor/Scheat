@@ -259,6 +259,8 @@ internal sealed unsafe class Df
 
     // ---------- decoding ----------
     private readonly ushort[] _hdrT = new ushort[1 << TBITS], _litT = new ushort[1 << TBITS], _distT = new ushort[1 << TBITS];
+    /* for the fixed code, built once: random data often asks for it */
+    private ushort[]? _fixLitT, _fixDistT;
 
     /// <summary>Makes room for <paramref name="want"/> more elements behind the first n.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -334,11 +336,20 @@ internal sealed unsafe class Df
             else
             {
                 k.Hbit = r.Pos;
-                if (k.Type == 1) FixedLens(ll, dl);
-                else if (!ReadHeader(ref r, ll, dl)) return false;
+                ushort[] litT = _litT, distT = _distT;
+                if (k.Type == 1)
+                {
+                    if (_fixLitT == null || _fixDistT == null)
+                    {
+                        FixedLens(ll, dl);
+                        HuffTable(_fixLitT = new ushort[1 << TBITS], ll);
+                        HuffTable(_fixDistT = new ushort[1 << TBITS], dl);
+                    }
+                    (litT, distT) = (_fixLitT, _fixDistT);
+                }
+                else if (!ReadHeader(ref r, ll, dl) || !HuffTable(litT, ll) || !HuffTable(distT, dl)) return false;
                 k.Hlen = r.Pos - k.Hbit;
-                if (!HuffTable(_litT, ll) || !HuffTable(_distT, dl)) return false;
-                if (!Tokens(P, ref r, bits, maxRaw, ref k.Ntok) || r.Bad || r.Pos > bits) return false;
+                if (!Tokens(P, ref r, litT, distT, bits, maxRaw, ref k.Ntok) || r.Bad || r.Pos > bits) return false;
             }
             GROW(ref P.Blk, P.Nb, 1);
             P.Blk[P.Nb++] = k;
@@ -347,9 +358,8 @@ internal sealed unsafe class Df
         P.Used = (r.Pos + 7) >> 3;
         return true;
     }
-    private bool Tokens(DfParsed P, ref BitR r, long bits, long maxRaw, ref uint ntok)
+    private static bool Tokens(DfParsed P, ref BitR r, ushort[] litT, ushort[] distT, long bits, long maxRaw, ref uint ntok)
     {
-        ushort[] litT = _litT, distT = _distT;
         for (; ; )
         {
             uint x = litT[r.Peek(TBITS)];

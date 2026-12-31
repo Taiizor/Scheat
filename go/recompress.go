@@ -382,7 +382,10 @@ func zlibHeaderAt(h []byte) bool {
 // scanStreams finds the streams in b. Failed attempts are normal, but crafted
 // data must not make them quadratic: after a budget proportional to the input is used up,
 // only the streams found so far count.
-func scanStreams(b []byte, maxOut int) (st []stream) {
+//
+// Streams may start in parts only: in later passes, in what the pass before has
+// unpacked.
+func scanStreams(b []byte, parts []span, maxOut int) (st []stream) {
 	var (
 		d       *df
 		p       dfParsed
@@ -393,7 +396,16 @@ func scanStreams(b []byte, maxOut int) (st []stream) {
 		gif     bool
 		budget  = int64(n)*8 + 64<<20
 	)
-	for i := 0; i+8 < n && total < maxOut && budget > 0; {
+	for i := 0; total < maxOut && budget > 0; {
+		for len(parts) > 0 && i >= parts[0].end {
+			parts = parts[1:]
+		}
+		if len(parts) == 0 {
+			break
+		}
+		if i = max(i, parts[0].a); i+8 >= n {
+			break
+		}
 		s := stream{wbits: 15}
 		q := 0 // start of a deflate stream
 		from := b
@@ -881,8 +893,10 @@ var onLayerDropped func()
 
 // recompressForward returns false if there is nothing to do. maxScratch is
 // raised to the most extra memory any stream needs to be rebuilt.
-func recompressForward(threads int, b []byte, maxOut int, h *hints, maxScratch *uint64) (out, side buf, ok bool) {
-	st := scanStreams(b, maxOut)
+//
+// fresh: where streams may start; receives the same for the next pass.
+func recompressForward(threads int, b []byte, maxOut int, h *hints, fresh *[]span, maxScratch *uint64) (out, side buf, ok bool) {
+	st := scanStreams(b, *fresh, maxOut)
 	if len(st) == 0 {
 		return out, side, false
 	}
@@ -932,11 +946,13 @@ func recompressForward(threads int, b []byte, maxOut int, h *hints, maxScratch *
 	h.remap(ed)
 	out.b = make([]byte, 0, size)
 	at := 0
+	*fresh = make([]span, len(kept))
 	for i := range kept {
 		s := &kept[i]
 		out.put(b[at:s.org])
 		o := len(out.b)
 		out.put(s.raw[:s.n])
+		(*fresh)[i] = span{o, len(out.b)}
 		at = s.org + s.orglen
 		if s.row != 0 {
 			h.pixels(o+s.n/(s.row+1), len(out.b), s.row, s.bpp)

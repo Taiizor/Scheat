@@ -54,7 +54,7 @@ public class ApiTests
         Assert.Throws<ArgumentOutOfRangeException>(() => d.MaxOutput = -1);
         Assert.Throws<ArgumentOutOfRangeException>(() => d.MaxMemory = -1);
         Assert.Throws<ArgumentOutOfRangeException>(() => ScheatCodec.GetDefaultFrameSize(10));
-        Assert.Equal(128 << 20, ScheatCodec.GetDefaultFrameSize(7));
+        Assert.Equal(256 << 20, ScheatCodec.GetDefaultFrameSize(7));
     }
 
     [Fact]

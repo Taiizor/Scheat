@@ -15,6 +15,9 @@ type hints struct{ h []hint }
 // edit is a change of the data: del bytes at `at` were replaced by ins bytes.
 type edit struct{ at, del, ins int }
 
+// span is the part of the data from a to before end.
+type span struct{ a, end int }
+
 func (h *hints) add(a, end, kind int, par uint32) {
 	h.h = append(h.h, hint{a, end, par, uint8(kind)})
 }

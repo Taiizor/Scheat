@@ -13,6 +13,7 @@ const (
 	formatVersion = 1
 	flagArchive   = 1
 	flagStored    = 2
+	flagLayers    = 4       // has layers that versions before 1.2 do not know
 	transMax      = 1 << 31 // transformed data of one frame
 	sigGroup      = 1 << 20
 	maxGroups     = 256
@@ -36,6 +37,8 @@ const (
 	layerRecompress = 1 + iota
 	layerBranch
 	layerDedup
+	layerSplit
+	layerCopies
 )
 
 type level struct {
@@ -51,9 +54,9 @@ var levels = [10]level{
 	{codecLZ, 2, 0, true, false, true, 4 << 20, 64, 64 << 20},
 	{codecLZ, 3, 0, true, true, true, 8 << 20, 64, 64 << 20},
 	{codecLZ, 4, 0, true, true, true, 8 << 20, 64, 64 << 20},
-	{codecLZ, 5, 0, true, true, true, 16 << 20, 64, 128 << 20},
-	{codecLite, 0, 18, true, true, true, 1 << 19, 16, 128 << 20},
-	{codecFull, 0, 18, true, true, true, 1 << 19, 16, 128 << 20},
+	{codecLZ, 5, 0, true, true, true, 16 << 20, 64, 256 << 20},
+	{codecLite, 0, 18, true, true, true, 1 << 19, 32, 256 << 20},
+	{codecFull, 0, 18, true, true, true, 1 << 19, 32, 256 << 20},
 	{codecFull, 0, 19, true, true, true, 4 << 20, 8, 256 << 20},
 	{codecMax, 0, 20, true, true, true, 1 << 30, 1, 512 << 20},
 }
@@ -296,7 +299,7 @@ func getHeader(b []byte) (h header, err error) {
 	if uint16(le16(b[p:])) != uint16(xxh64(b[:p])) {
 		return h, ErrCorrupt
 	}
-	if h.flags&^(flagArchive|flagStored) != 0 { // features we do not know
+	if h.flags&^(flagArchive|flagStored|flagLayers) != 0 { // features we do not know
 		return h, ErrVersion
 	}
 	if h.level > 9 || h.content > frameMax || h.memory > memoryMax || h.body < 8 {
@@ -362,6 +365,15 @@ func (p *plan) memory(content uint64, l []layer, scratch uint64) uint64 {
 func roundMiB(n uint64) uint64 { return (n + 1<<20 - 1) >> 20 }
 
 // compressFrame makes one frame. It never modifies src.
+// groupCount is the number of groups for that many bytes of general data.
+func groupCount(L *level, bytes int) int {
+	G := min(bytes/L.group, L.maxGroups)
+	if L.codec != codecLZ && G > 4 { // 8 MB each; a multiple of 4 keeps 2 or 4 threads busy to the end
+		G = min(G, max(bytes>>23&^3, 4))
+	}
+	return max(G, 1)
+}
+
 func compressFrame(src []byte, o *settings, flags int) []byte {
 	L, n, threads := &levels[o.level], len(src), o.threads
 	if o.level == 0 || n < 16 {
@@ -373,11 +385,12 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 	var h hints
 	cur, owned := src, false // never written unless `owned`
 	scratch := uint64(0)
+	fresh := []span{{0, n}}
 	// the decoder refuses anything larger
 	limit := min(transMax, uint64(n)*64+64<<20+seg)
 	if L.recompress && !o.noRecompress {
 		for depth := 0; depth < 3 && uint64(len(cur)) < limit; depth++ {
-			t, side, ok := recompressForward(threads, cur, int(min(1<<30, limit-uint64(len(cur)))), &h, &scratch)
+			t, side, ok := recompressForward(threads, cur, int(min(1<<30, limit-uint64(len(cur)))), &h, &fresh, &scratch)
 			if !ok {
 				break
 			}
@@ -394,10 +407,15 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 		layers = append(layers, layer{layerBranch, len(cur), side.b})
 		cur = t
 	}
+	var code, codeSide buf
+	if splitForward(threads, cur, &code, &codeSide, &h) {
+		layers = append(layers, layer{layerSplit, len(cur), codeSide.b})
+		cur = code.b
+	}
 	if L.dedup {
 		var t, side buf
-		if dedupForward(cur, &t, &side, &h) {
-			layers = append(layers, layer{layerDedup, len(cur), side.b})
+		if id := dedupForward(cur, groupCount(L, len(cur)), &t, &side, &h); id != 0 {
+			layers = append(layers, layer{id, len(cur), side.b})
 			cur = t.b
 		}
 	}
@@ -411,12 +429,9 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 
 	// 3. groups that can be coded in parallel
 	cnt, size := len(p.list[segGen]), p.bytes[segGen]
-	G := min(size/L.group, L.maxGroups)
-	if L.codec != codecLZ && G > 4 && G > size>>23 {
-		G = max(size>>23, 4)
-	}
+	G := groupCount(L, size)
 	if cnt != 0 {
-		p.groups[segGen] = max(G, 1)
+		p.groups[segGen] = G
 	}
 	if L.codec != codecLZ && G > 1 { // learn once, then fork: a twelfth of the data, 256 KB to 2 MB
 		p.warm = min(max(cnt/12, 8), 64)
@@ -470,6 +485,11 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 	if total >= uint64(n)+8 {
 		return storeFrame(src, o.level, flags)
 	}
+	for _, l := range layers {
+		if l.id >= layerSplit {
+			flags |= flagLayers
+		}
+	}
 	hd := header{level: o.level, flags: flags, content: uint64(n), body: total, memory: roundMiB(p.memory(uint64(n), layers, scratch))}
 	out := buf{b: make([]byte, 0, int(total)+headerMax)}
 	hd.put(&out)
@@ -508,9 +528,13 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 	layers := make([]layer, nl)
 	sizes := make([]int, nl)
 	limit := content*64 + 64<<20 + seg
+	last := layerDedup
+	if h.flags&flagLayers != 0 {
+		last = layerCopies
+	}
 	for i := range layers {
 		id, org, sn := int(r.u8()), r.varint(), r.varint()
-		if id < layerRecompress || id > layerDedup || org > transMax || org > limit || sn > uint64(len(b)) || (i == 0 && org != content) {
+		if id < layerRecompress || id > last || org > transMax || org > limit || sn > uint64(len(b)) || (i == 0 && org != content) {
 			corrupt()
 		}
 		layers[i], sizes[i] = layer{id: id, org: sizeInt(org)}, int(sn)
@@ -623,9 +647,12 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 		} else {
 			o = make([]byte, l.org)
 		}
-		if l.id == layerDedup {
-			dedupInverse(t, l.side, o)
-		} else {
+		switch l.id {
+		case layerDedup, layerCopies:
+			dedupInverse(l.id, t, l.side, o)
+		case layerSplit:
+			splitInverse(t, l.side, o)
+		default:
 			// not negative: the memory figure was checked above
 			recompressInverse(threads, t, l.side, o, h.memory<<20-content-layerMemory(layers, i, n))
 		}

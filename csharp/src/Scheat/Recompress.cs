@@ -298,15 +298,21 @@ internal static unsafe class Recompress
 
     /// <summary>Failed attempts are normal, but crafted data must not make them quadratic: after a budget proportional to
     /// the input is used up, only the streams found so far count.</summary>
-    private static void Scan(ReadOnlySpan<byte> b, long maxOut, Streams st)
+    /// <summary>parts: where streams may start; in later passes only in what the pass before has unpacked.</summary>
+    private static void Scan(ReadOnlySpan<byte> b, Part[] parts, long maxOut, Streams st)
     {
         long n = b.Length, total = 0, ihdr = 0, b64From = 0, budget = n * 8 + (64 << 20);
         Df d = new();
         DfParsed P = new();
         bool gifW = false;
         ReadOnlySpan<byte> channels = [1, 0, 3, 1, 2, 0, 4];
-        for (long i = 0; i + 8 < n && total < maxOut && budget > 0;)
+        int part = 0;
+        for (long i = 0; total < maxOut && budget > 0;)
         {
+            while (part < parts.Length && i >= parts[part].End) part++;
+            if (part == parts.Length) break;
+            i = Math.Max(i, parts[part].A);
+            if (i + 8 >= n) break;
             byte c0 = b[(int)i], c1 = b[(int)i + 1], cls = Class[c0], c4 = b[(int)i + 4];
             if ((cls & C_OTHER) == 0 && c4 != 'I' && (cls == 0 || i < b64From || (i != 0 && B64Val(b[(int)i - 1]) >= 0))) { i++; continue; } /* nothing starts here */
             Found s = default;
@@ -671,10 +677,10 @@ internal static unsafe class Recompress
 
     /// <summary>False: nothing to do (o and side are then empty). Hints survive. maxScratch: most extra memory any stream
     /// needs to be rebuilt (raised here).</summary>
-    public static bool Forward(Env e, byte[] b, int n, long maxOut, Buf o, Buf side, Hints h, ref long maxScratch)
+    public static bool Forward(Env e, byte[] b, int n, long maxOut, Buf o, Buf side, Hints h, ref Part[] fresh, ref long maxScratch)
     {
         Streams st = new();
-        Scan(b.AsSpan(0, n), maxOut, st);
+        Scan(b.AsSpan(0, n), fresh, maxOut, st);
         if (st.N == 0) return false;
         long sum = 0;
         for (int i = 0; i < st.N; i++)
@@ -708,12 +714,14 @@ internal static unsafe class Recompress
         for (int i = 0; i < kept; i++) ed[i] = new Edit(st.S[i].Org, st.S[i].Orglen, st.S[i].N);
         h.Remap(ed);
         long at = 0;
+        fresh = new Part[kept];
         for (int i = 0; i < kept; i++)
         {
             ref Found s = ref st.S[i];
             o.Put(b.AsSpan((int)at, (int)(s.Org - at)));
             long start = o.N;
             o.Put(s.Raw.AsSpan(0, (int)s.N));
+            fresh[i] = new Part(start, o.N);
             at = s.Org + s.Orglen;
             if (s.Row != 0) h.Pixels(start + s.N / ((long)s.Row + 1), o.N, s.Row, s.Bpp);
             else if (s.Hrow != 0) h.Pixels(start, o.N, s.Hrow, s.Hbpp);

@@ -345,6 +345,8 @@ type dfPreset struct{ good, lazy, nice, chain, slow, mem, filt, rle int }
 // df is working state, reused between streams.
 type df struct {
 	hdrT, litT, distT huffTable
+	fixLitT, fixDistT huffTable // for the fixed code, built once: random data often asks for it
+	fixed             bool
 	// predictor: zlib's hash chains. Positions are offset by `base`, so that
 	// entries of earlier streams expire without clearing the tables.
 	head      [1 << 16]uint32
@@ -435,16 +437,20 @@ func (d *df) parse(p *dfParsed, b []byte, maxRaw int) bool {
 			var ll [288]uint8
 			var dl [32]uint8
 			k.hbit = r.pos
+			litT, distT := &d.litT, &d.distT
 			if k.typ == 1 {
-				fixedLens(&ll, &dl)
-			} else if !d.readHeader(&r, &ll, &dl) {
+				if !d.fixed {
+					fixedLens(&ll, &dl)
+					d.fixLitT.build(ll[:])
+					d.fixDistT.build(dl[:])
+					d.fixed = true
+				}
+				litT, distT = &d.fixLitT, &d.fixDistT
+			} else if !d.readHeader(&r, &ll, &dl) || !litT.build(ll[:]) || !distT.build(dl[:]) {
 				return false
 			}
 			k.hlen = r.pos - k.hbit
-			if !d.litT.build(ll[:]) || !d.distT.build(dl[:]) {
-				return false
-			}
-			if !d.parseTokens(p, &r, maxRaw, &k) {
+			if !d.parseTokens(p, &r, litT, distT, maxRaw, &k) {
 				return false
 			}
 			if r.bad || r.pos > len(b)*8 {
@@ -461,11 +467,11 @@ func (d *df) parse(p *dfParsed, b []byte, maxRaw int) bool {
 }
 
 // parseTokens decodes the tokens of one block, including the end-of-block code.
-func (d *df) parseTokens(p *dfParsed, r *bitReader, maxRaw int, k *dfBlock) (ok bool) {
+func (d *df) parseTokens(p *dfParsed, r *bitReader, litT, distT *huffTable, maxRaw int, k *dfBlock) (ok bool) {
 	raw, tok, end := p.raw, p.tok, len(r.b)*8
 	defer func() { p.raw, p.tok = raw, tok }()
 	for {
-		x := d.litT[r.peek(tableBits)]
+		x := litT[r.peek(tableBits)]
 		if x == 0 {
 			return false
 		}
@@ -483,7 +489,7 @@ func (d *df) parseTokens(p *dfParsed, r *bitReader, maxRaw int, k *dfBlock) (ok 
 		} else {
 			s -= 257
 			l := int(lenBase[s]) + int(r.get(int(lenExtra[s])))
-			x = d.distT[r.peek(tableBits)]
+			x = distT[r.peek(tableBits)]
 			if x == 0 || x>>4 > 29 {
 				return false
 			}

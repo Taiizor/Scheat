@@ -15,6 +15,8 @@ internal struct Hint
 }
 /// <summary>A change of the data; a list of them is sorted by At.</summary>
 internal readonly record struct Edit(long At, long Del, long Ins);
+/// <summary>The part of the data from A to before End.</summary>
+internal readonly record struct Part(long A, long End);
 
 internal sealed class Hints
 {

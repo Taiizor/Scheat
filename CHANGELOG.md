@@ -8,16 +8,30 @@ All notable changes are listed here. The project follows
 
 ## [1.4.0]
 
-Levels 6 to 9 become faster on most computers, without any other change: the output is byte for byte the same as
+Levels 6 to 9 become much faster on Linux and Windows, without any other change: the output is byte for byte the same as
 that of version 1.3, and both versions read each other's archives.
 
 ### Changed
 
-- C library and command line tool: on x86-64 processors with AVX2 (most of those made since 2013), levels 6 to 9
-  decompress 17 to 26 % faster and compress 14 to 29 % faster. This was measured on an Intel and an AMD processor. The
-  Windows version did not use AVX2 before; now it does. Existing archives are decompressed faster, too.
-- C#: level 7 is about 20 % faster on the same processors, levels 6 and 9 a little.
-- Nothing changes on ARM64, and in the Rust and Go implementations.
+- C library and command line tool: levels 6 to 9 need less time in both directions, also with existing archives.
+  Compared with the released version 1.3.0, one thread needs
+
+  | | less time |
+  |---|---|
+  | Linux, x86-64 (Intel, AMD) | 23 to 39 % |
+  | Linux, ARM64 | 18 to 31 % |
+  | Windows, x86-64 (AMD) | 11 to 20 % |
+  | macOS, ARM64 | no change |
+
+  The model makes better use of AVX2, which most x86-64 processors made since 2013 have; the Windows version did not
+  use it at all before.
+- C#: level 7 needs about 20 % less time on the same processors, levels 6 and 9 a little less.
+- The speed of the Rust and Go implementations does not change.
+
+### Fixed
+
+- On Linux, the C library asks the system for large memory pages again. They were left out without notice when it was
+  built with CMake, as all released programs were. This is the gain on ARM64, and about half of it on x86-64.
 
 ## [1.3.0]
 

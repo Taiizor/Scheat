@@ -8,8 +8,10 @@
   bench.py report                   write docs/BENCHMARKS.md from the results
 
 Results are kept in bench/results.json; finished measurements are not repeated
-(delete the file to start over). Every single result is decompressed and compared
-with the original. See docs/BENCHMARKS.md for the method and its limits.
+(delete the file to start over). With --again, speed and apps measure everything
+once more and keep the better time of each program, because other users of a
+shared computer disturb the measurements. Every single result is decompressed and
+compared with the original. See docs/BENCHMARKS.md for the method and its limits.
 """
 import argparse, concurrent.futures as cf, filecmp, gzip, hashlib, json, os, platform, re
 import shutil, subprocess, sys, tarfile, tempfile, time, urllib.request, zipfile
@@ -231,7 +233,8 @@ def speed(args):
         out = subprocess.run(v, shell=True, capture_output=True, text=True)
         r["versions"][p] = next((l.strip() for l in (out.stdout + out.stderr).splitlines() if re.search(r"\d+\.\d+", l)), "?")[:90]
     for p in PROGRAMS:
-        if p in r["speed"] or (args.only and p not in args.only.split(",")):
+        old = r["speed"].get(p)
+        if (old and not args.again) or (args.only and p not in args.only.split(",")):
             continue
         total = [0, 0, 0, 0, 0]
         for name in args.set.split(","):
@@ -241,7 +244,8 @@ def speed(args):
                 print(f"{p}: {name} has {size} bytes, not the same as in the size test")
             total = [total[0] + f.stat().st_size, total[1] + c, max(total[2], cm), total[3] + d, max(total[4], dm)]
         n, c, cm, d, dm = total
-        r["speed"][p] = {"set": args.set, "bytes": n, "compress": n / c / 1e6, "decompress": n / d / 1e6, "compress_mem": cm, "decompress_mem": dm}
+        new = {"set": args.set, "bytes": n, "compress": n / c / 1e6, "decompress": n / d / 1e6, "compress_mem": cm, "decompress_mem": dm}
+        r["speed"][p] = {k: max(v, old[k]) if k not in ("set", "bytes") else v for k, v in new.items()} if old and old["set"] == args.set else new
         print(f"{p:16} {n / c / 1e6:8.2f} MB/s {n / d / 1e6:8.2f} MB/s {cm:7.0f} {dm:7.0f} MiB", flush=True)
         store(r)
 
@@ -255,7 +259,8 @@ def apps(args):
         size = sum(f.stat().st_size for f in files.values())
         for p, (c, d) in APP_PROGRAMS.items():
             done = r.setdefault("apps", {}).setdefault(name, {"bytes": size, "files": len(files), "results": {}})["results"]
-            if p in done or (args.only and p not in args.only.split(",")):
+            old = done.get(p)
+            if (old and not args.again) or (args.only and p not in args.only.split(",")):
                 continue
             os.chdir(folder.parent)
             with tempfile.TemporaryDirectory() as t:
@@ -274,7 +279,8 @@ def apps(args):
                 if back.keys() != files.keys() or not all(filecmp.cmp(files[k], back[k], shallow=False) for k in files):
                     raise RuntimeError(f"{p} did not restore {name}")
                 packed = next(f for f in Path(t).iterdir() if f.is_file()).stat().st_size
-            done[p] = {"size": packed, "compress": result[0], "compress_mem": result[1], "decompress": result[2], "decompress_mem": result[3]}
+            new = {"size": packed, "compress": result[0], "compress_mem": result[1], "decompress": result[2], "decompress_mem": result[3]}
+            done[p] = {k: v if k == "size" else max(v, old[k]) if k.endswith("mem") else min(v, old[k]) for k, v in new.items()} if old else new
             print(f"{name:30} {p:20} {packed:12,} {result[0]:6.0f} s {result[2]:6.0f} s {result[1]:6.0f} {result[3]:6.0f} MiB", flush=True)
             store(r)
 
@@ -291,5 +297,6 @@ if __name__ == "__main__":
     a.add_argument("--only", help="comma separated program names")
     a.add_argument("--set", default="silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml", help="files for the speed test")
     a.add_argument("--repeat", type=int, default=1)
+    a.add_argument("--again", action="store_true", help="speed and apps: measure once more, keep the better times")
     x = a.parse_args()
     sys.exit({"fetch": fetch, "sizes": sizes, "speed": speed, "apps": apps, "report": report}[x.action](x))

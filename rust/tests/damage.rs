@@ -89,7 +89,7 @@ fn garbage() {
     for round in 0..4000 {
         let body: Vec<u8> = (0..400).map(|_| if rng.below(3) == 0 { rng.below(8) as u8 } else { rng.next() as u8 }).collect();
         let content = if round % 2 == 0 { rng.below(1 << 20) } else { rng.below(3000) };
-        let data = frame(rng.below(10) as u8, rng.below(16) as u8, content as u64, 200, &body);
+        let data = frame(rng.below(10) as u8, rng.below(32) as u8, content as u64, 200, &body);
         assert!(scheat::frame_info(&data).is_ok());
         assert!(scheat::decompress_with(&data, &limits).is_err());
     }

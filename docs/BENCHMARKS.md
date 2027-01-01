@@ -29,15 +29,15 @@ Every number on this page was measured with [`bench/bench.py`](../bench/bench.py
 
 | Program | Node.js (Windows, x64) | Node.js (macOS, ARM64) | Qt for Python (Windows, x64) | Rust compiler (Linux, x64) | Total | % | Compress s | Decompress s | Compress MiB | Decompress MiB |
 |:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| **scheat -7** | 17.46 | 19.92 | 30.06 | 54.95 | 122.4 | 15.3 | 351 | 326 | 1551 | 1231 |
-| zpaq -m5 | 19.36 | 21.49 | 39.80 | 67.99 | 148.6 | 18.6 | 796 | 838 | 3339 | 3181 |
-| **scheat -5** | 21.48 | 24.49 | 38.68 | 66.77 | 151.4 | 19.0 | 170 | 14 | 1082 | 633 |
-| 7z -mx=9 -md=512m | 21.29 | 23.65 | 43.50 | 65.38 | 153.8 | 19.3 | 225 | 11 | 1695 | 220 |
-| 7z -mx=9 | 21.29 | 23.68 | 43.58 | 68.72 | 157.3 | 19.7 | 225 | 11 | 801 | 223 |
-| xz -9e | 22.52 | 24.60 | 45.29 | 75.78 | 168.2 | 21.1 | 385 | 11 | 1734 | 487 |
-| **scheat -3** | 24.10 | 27.89 | 43.48 | 79.25 | 174.7 | 21.9 | 109 | 17 | 399 | 237 |
-| zstd -19 --long=27 | 25.13 | 28.32 | 50.23 | 83.79 | 187.5 | 23.5 | 158 | 2 | 732 | 133 |
-| rar -m5 -md512m | 27.30 | 40.35 | 58.29 | 78.29 | 204.2 | 25.6 | 64 | 6 | 2375 | 162 |
+| **scheat -7** | 17.46 | 19.92 | 30.06 | 54.95 | 122.4 | 15.3 | 244 | 229 | 1564 | 1234 |
+| zpaq -m5 | 19.36 | 21.49 | 39.80 | 67.99 | 148.6 | 18.6 | 923 | 923 | 3361 | 3182 |
+| **scheat -5** | 21.48 | 24.49 | 38.68 | 66.77 | 151.4 | 19.0 | 137 | 10 | 1097 | 633 |
+| 7z -mx=9 -md=512m | 21.29 | 23.65 | 43.50 | 65.38 | 153.8 | 19.3 | 217 | 8 | 1695 | 220 |
+| 7z -mx=9 | 21.29 | 23.68 | 43.58 | 68.72 | 157.3 | 19.7 | 236 | 9 | 801 | 223 |
+| xz -9e | 22.52 | 24.61 | 45.30 | 75.79 | 168.2 | 21.1 | 449 | 8 | 1734 | 487 |
+| **scheat -3** | 24.10 | 27.89 | 43.48 | 79.25 | 174.7 | 21.9 | 78 | 12 | 403 | 237 |
+| zstd -19 --long=27 | 25.13 | 28.32 | 50.23 | 83.79 | 187.5 | 23.5 | 155 | 1 | 731 | 197 |
+| rar -m5 -md512m | 27.30 | 40.35 | 58.29 | 78.29 | 204.2 | 25.6 | 55 | 4 | 2375 | 197 |
 
 ## Silesia corpus
 
@@ -94,29 +94,29 @@ One thread, 31.78 MB (dickens, ooffice, osdb, xml), wall-clock time including pr
 
 | Program | Size % | Compress MB/s | Decompress MB/s | Compress MiB | Decompress MiB |
 |:--|--:|--:|--:|--:|--:|
-| gzip -9 | 35.63 | 12.43 | 113.50 | < 25 | < 25 |
-| lz4 -12 | 39.78 | 13.79 | 535.20 | < 25 | < 25 |
-| bzip2 -9 | 28.03 | 11.39 | 23.63 | < 25 | < 25 |
-| zstd -3 | 34.49 | 147.98 | 518.06 | < 25 | < 25 |
-| zstd -19 | 28.33 | 2.09 | 467.04 | 97 | < 25 |
-| zstd -22 long | 28.32 | 1.77 | 457.75 | 274 | < 25 |
-| brotli -11 | 26.92 | 0.50 | 189.29 | 132 | < 25 |
-| xz -9e | 26.87 | 1.67 | 52.10 | 153 | < 25 |
-| 7z LZMA2 ultra | 26.95 | 2.05 | 63.61 | 126 | < 25 |
-| 7z PPMd ultra | 23.67 | 4.99 | 4.55 | 247 | 246 |
-| rar -m5 | 28.50 | 4.20 | 162.53 | 321 | < 25 |
-| bzip3 | 23.38 | 8.55 | 7.93 | 283 | 283 |
-| zpaq -m5 | 20.12 | 0.41 | 0.42 | 304 | 303 |
-| **scheat -0** | 100.00 | 363.98 | 447.95 | 31 | < 25 |
-| **scheat -1** | 34.58 | 12.49 | 26.99 | 44 | 30 |
-| **scheat -2** | 31.15 | 8.18 | 29.50 | 56 | 30 |
-| **scheat -3** | 29.57 | 3.86 | 31.60 | 79 | < 25 |
-| **scheat -4** | 26.42 | 1.88 | 31.37 | 118 | < 25 |
-| **scheat -5** | 25.63 | 1.52 | 33.23 | 121 | < 25 |
-| **scheat -6** | 21.10 | 0.92 | 0.94 | 284 | 263 |
-| **scheat -7** | 20.32 | 0.59 | 0.60 | 396 | 389 |
-| **scheat -8** | 19.92 | 0.59 | 0.58 | 686 | 681 |
-| **scheat -9** | 19.45 | 0.45 | 0.45 | 949 | 941 |
+| gzip -9 | 35.63 | 16.85 | 170.97 | < 25 | < 25 |
+| lz4 -12 | 39.78 | 18.47 | 698.12 | < 25 | < 25 |
+| bzip2 -9 | 28.03 | 15.70 | 28.28 | < 25 | < 25 |
+| zstd -3 | 34.49 | 188.62 | 647.60 | < 25 | < 25 |
+| zstd -19 | 28.33 | 2.19 | 466.23 | 97 | < 25 |
+| zstd -22 long | 28.32 | 1.99 | 520.86 | 274 | < 25 |
+| brotli -11 | 26.92 | 0.59 | 288.34 | 132 | < 25 |
+| xz -9e | 26.87 | 1.58 | 75.70 | 153 | < 25 |
+| 7z LZMA2 ultra | 26.95 | 2.15 | 77.75 | 126 | < 25 |
+| 7z PPMd ultra | 23.67 | 4.66 | 4.44 | 247 | 246 |
+| rar -m5 | 28.50 | 4.36 | 205.64 | 321 | < 25 |
+| bzip3 | 23.38 | 10.69 | 10.15 | 283 | 283 |
+| zpaq -m5 | 20.12 | 0.49 | 0.50 | 304 | 303 |
+| **scheat -0** | 100.00 | 489.47 | 621.60 | 31 | < 25 |
+| **scheat -1** | 34.58 | 16.29 | 35.65 | 44 | 30 |
+| **scheat -2** | 31.15 | 10.55 | 39.57 | 56 | 30 |
+| **scheat -3** | 29.57 | 4.87 | 41.75 | 81 | < 25 |
+| **scheat -4** | 26.42 | 2.72 | 43.12 | 121 | < 25 |
+| **scheat -5** | 25.63 | 2.11 | 44.63 | 124 | < 25 |
+| **scheat -6** | 21.10 | 1.48 | 1.47 | 290 | 268 |
+| **scheat -7** | 20.32 | 0.93 | 0.95 | 402 | 396 |
+| **scheat -8** | 19.92 | 0.93 | 0.90 | 725 | 718 |
+| **scheat -9** | 19.45 | 0.76 | 0.72 | 964 | 948 |
 
 ## Where Scheat loses
 
@@ -135,7 +135,7 @@ All files that another program compresses better than level 9:
 
 Also keep in mind:
 
-- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches 34.6 % at 12 MB/s and 27 MB/s back, `zstd -3` 34.5 % at 148 MB/s and 518 MB/s back. Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.
+- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches 34.6 % at 16 MB/s and 36 MB/s back, `zstd -3` 34.5 % at 189 MB/s and 648 MB/s back. Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.
 - **Decompression at levels 6-9 takes as long as compression.** That is inherent to context mixing. Archives that are read often should use
   level 5 or below.
 - **MP3, MP4, AAC, WebP and other modern media** cannot be reduced noticeably; Scheat stores them almost unchanged.
@@ -144,8 +144,8 @@ Also keep in mind:
 
 ## Method
 
-- **Machine:** Intel(R) Xeon(R) Processor @ 2.10GHz, Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39. A virtual machine with 4 virtual CPUs; absolute speeds will differ on yours, the order should not.
-- **Sizes** are exact file sizes of the archives, including headers. **Speed** was measured with nothing else running, once per program.
+- **Machine:** Intel(R) Xeon(R) Processor @ 2.30GHz, Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39. A virtual machine with 4 virtual CPUs; absolute speeds will differ on yours, the order should not.
+- **Sizes** are exact file sizes of the archives, including headers. **Speed** was measured with nothing else running, in two rounds over all programs; the better time of each counts, because other users of the same computer disturb the measurements.
 - **Settings:** the strongest usual setting of every program plus some fast ones. The exact commands are in `PROGRAMS` in `bench/bench.py`.
 - **Fairness:** corpora are downloaded from fixed versions, so anyone can repeat the measurements:
 
@@ -170,7 +170,7 @@ python3 bench/bench.py report
 | gzip -9 | gzip 1.12 |
 | lz4 -12 | *** LZ4 command line interface 64-bits v1.9.4, by Yann Collet *** |
 | rar -m5 | RAR 7.00   Copyright (c) 1993-2024 Alexander Roshal   26 Feb 2024 |
-| scheat -9 | scheat 1.2.0 |
+| scheat -9 | scheat 1.4.0 |
 | xz -9e | xz (XZ Utils) 5.4.5 |
 | zpaq -m5 | zpaq v7.15 journaling archiver, compiled Jan  5 2021 |
 | zstd -19 | *** Zstandard CLI (64-bit) v1.5.5, by Yann Collet *** |

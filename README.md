@@ -22,7 +22,7 @@ compressed inside. Scheat takes them apart, models their real content, and puts 
   <img src="docs/images/everyday-light.svg" alt="Chart: compressed size of everyday files, scheat -9 next to the best other program">
 </picture>
 
-On 86 public files (127 MB) that Scheat was not tuned for, `scheat -9` needs **10 % less space** than the best of 13 other programs (`zpaq -m5`). The default level 5, which unpacks about 70 times as fast as either, needs 6 % less than the best of the rest (`7z LZMA2 ultra`). For 4 whole applications (799 MB), level 5 needs 2 % less space than the best of two 7-Zip settings, and level 7 20 % less. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)
+On 86 public files (127 MB) that Scheat was not tuned for, `scheat -9` needs **10 % less space** than the best of 13 other programs (`zpaq -m5`). The default level 5, which unpacks about 60 times as fast as either, needs 6 % less than the best of the rest (`7z LZMA2 ultra`). For 4 whole applications (799 MB), level 5 needs 2 % less space than the best of two 7-Zip settings, and level 7 20 % less. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **Looks inside** ZIP and everything built on it (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF, PNG,
@@ -81,18 +81,18 @@ Inputs are never deleted and nothing is overwritten without `--force`. See `sche
 <!-- bench:levels -->
 | Level | Good for | Size | Compress | Decompress | Memory |
 |:-:|:--|--:|--:|--:|--:|
-| 0 | storing, with checksum and directory | 100.0 % | 364 | 448 | 31 MiB |
-| 1 | the fastest; never looks inside files | 34.6 % | 12.5 | 27 | 44 MiB |
-| 2 | fast, looks inside files | 31.1 % | 8.2 | 30 | 56 MiB |
-| 3 | daily backups | 29.6 % | 3.9 | 32 | 79 MiB |
-| 4 | a bit smaller | 26.4 % | 1.9 | 31 | 118 MiB |
-| 5 | **default**: usually smaller than xz and 7-Zip, unpacks quickly | 25.6 % | 1.5 | 33 | 121 MiB |
-| 6 | archives on a smaller time budget | 21.1 % | 0.9 | 0.9 | 284 MiB |
-| 7 | archives | 20.3 % | 0.6 | 0.6 | 396 MiB |
-| 8 | long-term archives | 19.9 % | 0.6 | 0.6 | 686 MiB |
-| 9 | the smallest result, patience required | 19.4 % | 0.4 | 0.5 | 949 MiB |
+| 0 | storing, with checksum and directory | 100.0 % | 489 | 622 | 31 MiB |
+| 1 | the fastest; never looks inside files | 34.6 % | 16.3 | 36 | 44 MiB |
+| 2 | fast, looks inside files | 31.1 % | 10.5 | 40 | 56 MiB |
+| 3 | daily backups | 29.6 % | 4.9 | 42 | 81 MiB |
+| 4 | a bit smaller | 26.4 % | 2.7 | 43 | 121 MiB |
+| 5 | **default**: usually smaller than xz and 7-Zip, unpacks quickly | 25.6 % | 2.1 | 45 | 124 MiB |
+| 6 | archives on a smaller time budget | 21.1 % | 1.5 | 1.5 | 290 MiB |
+| 7 | archives | 20.3 % | 0.9 | 0.9 | 402 MiB |
+| 8 | long-term archives | 19.9 % | 0.9 | 0.9 | 725 MiB |
+| 9 | the smallest result, patience required | 19.4 % | 0.8 | 0.7 | 964 MiB |
 
-Size in percent of the original, MB/s with one thread, for `dickens`, `ooffice`, `osdb`, `xml` (31.78 MB) on a virtual server; for comparison, `xz -9e`: 26.9 %, 1.7, 52. Levels 1-5 include decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads.
+Size in percent of the original, MB/s with one thread, for `dickens`, `ooffice`, `osdb`, `xml` (31.78 MB) on a virtual server; for comparison, `xz -9e`: 26.9 %, 1.6, 76. Levels 1-5 include decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads.
 <!-- /bench:levels -->
 
 Decompression uses about as much memory as compression. The number of threads never changes the

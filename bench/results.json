@@ -5,29 +5,29 @@
    "files": 2521,
    "results": {
     "7z -mx=9": {
-     "compress": 24.947026133999316,
-     "compress_mem": 689.53125,
+     "compress": 23.153853534999143,
+     "compress_mem": 689.66015625,
      "decompress": 1.1740583179998794,
      "decompress_mem": 103.02734375,
      "size": 21289105
     },
     "7z -mx=9 -md=512m": {
-     "compress": 23.088007543000458,
+     "compress": 18.934120939999048,
      "compress_mem": 833.41015625,
-     "decompress": 1.2140039240002807,
-     "decompress_mem": 102.96875,
+     "decompress": 1.1601123479995294,
+     "decompress_mem": 103.0234375,
      "size": 21289334
     },
     "rar -m5 -md512m": {
-     "compress": 9.337089892000222,
-     "compress_mem": 1351.71875,
-     "decompress": 0.6675019559997963,
-     "decompress_mem": 91.57421875,
+     "compress": 7.410042568999415,
+     "compress_mem": 1351.77734375,
+     "decompress": 0.6115330660013569,
+     "decompress_mem": 91.66796875,
      "size": 27297300
     },
     "scheat -3": {
      "compress": 8.73917284900017,
-     "compress_mem": 307.0234375,
+     "compress_mem": 308.5390625,
      "decompress": 1.3472468990003108,
      "decompress_mem": 173.1171875,
      "size": 24100472
@@ -41,29 +41,29 @@
     },
     "scheat -7": {
      "compress": 30.843680414998744,
-     "compress_mem": 1230.03515625,
-     "decompress": 40.006149470998935,
-     "decompress_mem": 1058.75390625,
+     "compress_mem": 1231.11328125,
+     "decompress": 32.91429081299975,
+     "decompress_mem": 1076.828125,
      "size": 17463247
     },
     "xz -9e": {
-     "compress": 57.15699581800072,
+     "compress": 49.219460051999704,
      "compress_mem": 786.5390625,
-     "decompress": 1.3685201500002222,
+     "decompress": 1.2785334909985977,
      "decompress_mem": 180.91015625,
      "size": 22517224
     },
     "zpaq -m5": {
-     "compress": 267.6858182629994,
+     "compress": 214.83534875199985,
      "compress_mem": 1231.29296875,
-     "decompress": 231.84302400200067,
+     "decompress": 191.8418727010012,
      "decompress_mem": 1182.47265625,
      "size": 19359293
     },
     "zstd -19 --long=27": {
-     "compress": 34.6540621639997,
-     "compress_mem": 292.26953125,
-     "decompress": 0.23784114199952455,
+     "compress": 30.343618806999075,
+     "compress_mem": 292.27734375,
+     "decompress": 0.18763903800027038,
      "decompress_mem": 97.51171875,
      "size": 25125537
     }
@@ -75,64 +75,64 @@
    "results": {
     "7z -mx=9": {
      "compress": 33.665354959999604,
-     "compress_mem": 695.3203125,
-     "decompress": 1.4085823969999183,
+     "compress_mem": 695.484375,
+     "decompress": 1.3667134460010857,
      "decompress_mem": 196.74609375,
      "size": 23675070
     },
     "7z -mx=9 -md=512m": {
      "compress": 34.129854915998294,
-     "compress_mem": 1171.6328125,
+     "compress_mem": 1171.703125,
      "decompress": 1.4115446159994463,
      "decompress_mem": 196.74609375,
      "size": 23650894
     },
     "rar -m5 -md512m": {
-     "compress": 9.85903828499977,
+     "compress": 9.51668620700002,
      "compress_mem": 1354.0859375,
-     "decompress": 0.9008948620012234,
+     "decompress": 0.868677899998147,
      "decompress_mem": 196.74609375,
      "size": 40353486
     },
     "scheat -3": {
      "compress": 9.764720468001542,
-     "compress_mem": 327.72265625,
+     "compress_mem": 354.5234375,
      "decompress": 1.4423248960010824,
-     "decompress_mem": 161.26171875,
+     "decompress_mem": 161.3515625,
      "size": 27885967
     },
     "scheat -5": {
-     "compress": 20.783508769000036,
+     "compress": 20.619012562001444,
      "compress_mem": 982.5078125,
-     "decompress": 1.3355944840004668,
-     "decompress_mem": 455.1015625,
+     "decompress": 1.3282143080032256,
+     "decompress_mem": 455.11328125,
      "size": 24488748
     },
     "scheat -7": {
      "compress": 37.675094276999516,
-     "compress_mem": 1336.0703125,
-     "decompress": 43.53208761099995,
-     "decompress_mem": 1101.53515625,
+     "compress_mem": 1350.97265625,
+     "decompress": 39.54135302599752,
+     "decompress_mem": 1106.57421875,
      "size": 19921246
     },
     "xz -9e": {
-     "compress": 96.8106537879994,
-     "compress_mem": 882.66796875,
-     "decompress": 1.5270231529993907,
+     "compress": 87.92208770499929,
+     "compress_mem": 882.70703125,
+     "decompress": 1.346817606001423,
      "decompress_mem": 273.61328125,
      "size": 24614560
     },
     "zpaq -m5": {
      "compress": 193.1568777169996,
      "compress_mem": 1720.8203125,
-     "decompress": 194.38740401999894,
+     "decompress": 183.81167079199804,
      "decompress_mem": 1698.27734375,
      "size": 21487790
     },
     "zstd -19 --long=27": {
-     "compress": 30.488386699998955,
+     "compress": 23.51949921400228,
      "compress_mem": 467.68359375,
-     "decompress": 0.33193984600075055,
+     "decompress": 0.3081523719993129,
      "decompress_mem": 196.74609375,
      "size": 28317030
     }
@@ -143,29 +143,29 @@
    "files": 2264,
    "results": {
     "7z -mx=9": {
-     "compress": 72.23261270399962,
-     "compress_mem": 714.62890625,
+     "compress": 47.39001228100096,
+     "compress_mem": 714.65625,
      "decompress": 2.447005856999567,
      "decompress_mem": 159.26171875,
      "size": 43582421
     },
     "7z -mx=9 -md=512m": {
-     "compress": 61.22748863400011,
+     "compress": 57.029608731001645,
      "compress_mem": 1180.8125,
-     "decompress": 2.4565650339991407,
+     "decompress": 2.33798665500035,
      "decompress_mem": 159.1796875,
      "size": 43498061
     },
     "rar -m5 -md512m": {
-     "compress": 12.995813802999692,
+     "compress": 8.80478909500016,
      "compress_mem": 568.05078125,
-     "decompress": 1.4792057929998919,
+     "decompress": 1.1130829009998706,
      "decompress_mem": 129.92578125,
      "size": 58292037
     },
     "scheat -3": {
      "compress": 34.08160318299997,
-     "compress_mem": 401.5625,
+     "compress_mem": 403.1953125,
      "decompress": 6.634623134999856,
      "decompress_mem": 237.37890625,
      "size": 43482292
@@ -185,24 +185,24 @@
      "size": 30064028
     },
     "xz -9e": {
-     "compress": 156.50154015800035,
-     "compress_mem": 904.82421875,
-     "decompress": 2.9913961809998,
-     "decompress_mem": 295.8046875,
+     "compress": 152.59010137800033,
+     "compress_mem": 904.8359375,
+     "decompress": 2.5396929739999905,
+     "decompress_mem": 295.83984375,
      "size": 45301468
     },
     "zpaq -m5": {
-     "compress": 263.77551460999985,
+     "compress": 221.91647695200118,
      "compress_mem": 2553.46484375,
-     "decompress": 262.182047237,
+     "decompress": 228.568098791,
      "decompress_mem": 2494.1015625,
      "size": 39795806
     },
     "zstd -19 --long=27": {
-     "compress": 44.746626244000254,
-     "compress_mem": 491.1953125,
-     "decompress": 0.368979441999727,
-     "decompress_mem": 132.71875,
+     "compress": 31.285883250000552,
+     "compress_mem": 491.26171875,
+     "decompress": 0.3306083909992594,
+     "decompress_mem": 132.74609375,
      "size": 50232453
     }
    }
@@ -212,31 +212,31 @@
    "files": 40,
    "results": {
     "7z -mx=9": {
-     "compress": 144.82488980800008,
-     "compress_mem": 801.38671875,
-     "decompress": 4.842529760000616,
+     "compress": 131.3892679569999,
+     "compress_mem": 801.47265625,
+     "decompress": 3.610964518000401,
      "decompress_mem": 223.06640625,
      "size": 68722635
     },
     "7z -mx=9 -md=512m": {
-     "compress": 156.14425494100033,
+     "compress": 107.1372020810013,
      "compress_mem": 1694.9453125,
-     "decompress": 3.635090236000906,
+     "decompress": 3.463886124001874,
      "decompress_mem": 219.91015625,
      "size": 65376705
     },
     "rar -m5 -md512m": {
-     "compress": 41.09762125499947,
+     "compress": 29.153343437999865,
      "compress_mem": 2374.6640625,
-     "decompress": 1.7774682399995072,
+     "decompress": 1.522228948000702,
      "decompress_mem": 196.74609375,
      "size": 78288474
     },
     "scheat -3": {
      "compress": 25.264099936999628,
-     "compress_mem": 341.5859375,
+     "compress_mem": 343.671875,
      "decompress": 2.673760380999738,
-     "decompress_mem": 187.18359375,
+     "decompress_mem": 187.2734375,
      "size": 79252260
     },
     "scheat -5": {
@@ -249,28 +249,28 @@
     "scheat -7": {
      "compress": 90.76060597799915,
      "compress_mem": 1564.12890625,
-     "decompress": 91.83522828599962,
+     "decompress": 88.22339630999704,
      "decompress_mem": 1233.796875,
      "size": 54948384
     },
     "xz -9e": {
-     "compress": 186.2675197640001,
-     "compress_mem": 1733.8515625,
-     "decompress": 3.3646620759991492,
+     "compress": 159.51747594100016,
+     "compress_mem": 1733.85546875,
+     "decompress": 2.793260308000754,
      "decompress_mem": 486.609375,
      "size": 75787988
     },
     "zpaq -m5": {
-     "compress": 328.26127704699866,
-     "compress_mem": 3333.1328125,
+     "compress": 293.1075953840009,
+     "compress_mem": 3360.76953125,
      "decompress": 318.3955489840009,
-     "decompress_mem": 3171.02734375,
+     "decompress_mem": 3181.9140625,
      "size": 67994242
     },
     "zstd -19 --long=27": {
-     "compress": 86.08373256599953,
+     "compress": 70.19838333299958,
      "compress_mem": 731.4921875,
-     "decompress": 0.6690626769996015,
+     "decompress": 0.5595399850008107,
      "decompress_mem": 196.74609375,
      "size": 83791863
     }
@@ -2392,7 +2392,7 @@
    "compress": 0.7624579972855124,
    "compress_mem": 963.515625,
    "decompress": 0.7202279388504934,
-   "decompress_mem": 948.203125,
+   "decompress_mem": 948.32421875,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "xz -9e": {

@@ -77,7 +77,7 @@ library (gcc 13 -O3, AVX2):
 | Level 5, text / programs | 1.2 / 1.4 MB/s | 32 / 13 MB/s |
 | Level 7, text / programs | 0.32 / 0.30 MB/s | 0.27 / 0.28 MB/s |
 | Time relative to C, levels 3 and 5 | 1.05 to 1.25 | 0.9 to 1.1 |
-| Time relative to C, level 7 | 1.8 | 1.6 to 1.8 |
+| Time relative to C, level 7 | 1.8 to 1.9 | 1.6 to 1.9 |
 
 The difference at levels 6 to 9 comes from vector instructions and large memory pages, which Go
 does not offer. More threads help from about 1 MB of input on at levels 6 and 7, and from 8 to 32 MB

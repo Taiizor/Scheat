@@ -142,6 +142,8 @@ def unpack_app(name):
     else:
         with zipfile.ZipFile(package) as z:
             z.extractall(part)
+    for f in [part, *part.rglob("*")]:
+        os.utime(f, (1700000000, 1700000000))   # some programs store the time: the same for everyone
     part.rename(to)
     return to
 

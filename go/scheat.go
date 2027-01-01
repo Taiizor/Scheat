@@ -43,7 +43,7 @@ var (
 )
 
 // Version is the version of this module.
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 const (
 	// DefaultLevel is the level used if [Options] is nil or its Level is 0.

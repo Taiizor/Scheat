@@ -40,8 +40,8 @@
 <path d="M218 350.0h56.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-56.7z" fill="#b3b3b3"/>
 <text x="285.7" y="361.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">13</text>
 <text x="206" y="399.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Programs</text>
-<path d="M218 380.0h107.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-107.7z" fill="#257de0"/>
-<text x="336.7" y="391.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">23</text>
+<path d="M218 380.0h102.1a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-102.1z" fill="#257de0"/>
+<text x="331.1" y="391.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="600" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#191919">22</text>
 <path d="M218 396.0h125.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-125.4z" fill="#b3b3b3"/>
 <text x="354.4" y="407.5" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" stroke="#ffffff" stroke-width="4" paint-order="stroke" fill="#666666">27</text>
 <text x="206" y="445.0" text-anchor="end" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Log files</text>

@@ -16,7 +16,7 @@ Every number on this page was measured with [`bench/bench.py`](../bench/bench.py
 | PNG | 11 | 6.60 | 94.5 | 93.8 | 94.1 | 95.3 | 94.8 | 93.4 | 85.2 | 82.9 | **82.8** |
 | JPEG photos | 14 | 4.95 | 95.9 | 95.7 | 96.1 | 96.0 | 96.1 | 94.3 | 73.6 | **73.5** | **73.5** |
 | Source code (tar) | 2 | 20.52 | 16.9 | 16.4 | 16.4 | 14.9 | 17.6 | 12.6 | 17.1 | 12.0 | **11.5** |
-| Programs (Linux, Windows, macOS) | 3 | 4.11 | 33.5 | 31.6 | 30.5 | 33.7 | 32.2 | 26.8 | 27.6 | 23.8 | **23.2** |
+| Programs (Linux, Windows, macOS) | 3 | 4.11 | 33.5 | 31.6 | 30.5 | 33.7 | 32.2 | 26.8 | 27.6 | 22.4 | **22.0** |
 | Log files | 8 | 2.69 | 7.5 | 6.9 | 6.9 | 7.0 | 8.8 | 5.4 | 7.0 | 4.8 | **4.7** |
 | CSV, JSON, SQLite, 3D models | 8 | 75.14 | 31.1 | 27.2 | 25.7 | 33.8 | 30.7 | 22.1 | 26.5 | 22.4 | **21.6** |
 | WAV speech | 2 | 8.80 | 59.5 | 51.9 | 50.4 | 41.8 | 47.8 | 41.7 | 33.2 | **33.1** | **33.1** |
@@ -25,19 +25,19 @@ Every number on this page was measured with [`bench/bench.py`](../bench/bench.py
 
 ## Whole applications
 
-4 applications as they are installed, 798.7 MB in 9,707 files, compressed as directories. They were picked once for this comparison, **not used during development**, and none was left out. Here every program may use all 4 processors, and 7-Zip and RAR may use their large dictionaries. Sizes in MB; time and the highest memory use over all applications.
+4 applications as they are installed, 798.7 MB in 9,707 files, compressed as directories. They were picked once for this comparison, **not used during development**, and none was left out. Two of them share code with programs that were: Node.js contains V8, as Chromium does, and the Rust compiler contains LLVM, in other versions or for other systems. Here every program may use all 4 processors, and 7-Zip and RAR may use their large dictionaries. Sizes in MB; time and the highest memory use over all applications.
 
 | Program | Node.js (Windows, x64) | Node.js (macOS, ARM64) | Qt for Python (Windows, x64) | Rust compiler (Linux, x64) | Total | % | Compress s | Decompress s | Compress MiB | Decompress MiB |
 |:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| **scheat -7** | 17.93 | 21.16 | 31.29 | 58.01 | 128.4 | 16.1 | 353 | 312 | 1546 | 1226 |
+| **scheat -7** | 17.46 | 19.92 | 30.06 | 54.95 | 122.4 | 15.3 | 351 | 326 | 1551 | 1231 |
 | zpaq -m5 | 19.36 | 21.49 | 39.80 | 67.99 | 148.6 | 18.6 | 796 | 838 | 3339 | 3181 |
-| **scheat -5** | 21.48 | 24.85 | 38.55 | 66.79 | 151.7 | 19.0 | 172 | 14 | 1098 | 633 |
-| 7z -mx=9 -md=512m | 21.30 | 23.65 | 43.50 | 65.38 | 153.8 | 19.3 | 226 | 11 | 1695 | 220 |
-| 7z -mx=9 | 21.30 | 23.68 | 43.59 | 68.72 | 157.3 | 19.7 | 224 | 11 | 801 | 223 |
+| **scheat -5** | 21.48 | 24.49 | 38.68 | 66.77 | 151.4 | 19.0 | 170 | 14 | 1082 | 633 |
+| 7z -mx=9 -md=512m | 21.29 | 23.65 | 43.50 | 65.38 | 153.8 | 19.3 | 225 | 11 | 1695 | 220 |
+| 7z -mx=9 | 21.29 | 23.68 | 43.58 | 68.72 | 157.3 | 19.7 | 225 | 11 | 801 | 223 |
 | xz -9e | 22.52 | 24.60 | 45.29 | 75.78 | 168.2 | 21.1 | 385 | 11 | 1734 | 487 |
-| **scheat -3** | 24.10 | 28.09 | 43.53 | 79.25 | 175.0 | 21.9 | 107 | 16 | 399 | 237 |
+| **scheat -3** | 24.10 | 27.89 | 43.48 | 79.25 | 174.7 | 21.9 | 109 | 17 | 399 | 237 |
 | zstd -19 --long=27 | 25.13 | 28.32 | 50.23 | 83.79 | 187.5 | 23.5 | 158 | 2 | 732 | 133 |
-| rar -m5 -md512m | 27.32 | 40.36 | 58.31 | 78.29 | 204.3 | 25.6 | 63 | 6 | 2375 | 162 |
+| rar -m5 -md512m | 27.30 | 40.35 | 58.29 | 78.29 | 204.2 | 25.6 | 64 | 6 | 2375 | 162 |
 
 ## Silesia corpus
 
@@ -47,10 +47,10 @@ The usual reference set for general purpose compressors: 12 files, 211.9 MB. Tot
 
 | Program | Bytes | % of original |
 |:--|--:|--:|
-| **scheat -9** | 35,709,760 | 16.85 |
-| **scheat -8** | 36,975,695 | 17.45 |
-| **scheat -7** | 37,327,824 | 17.61 |
-| **scheat -6** | 38,921,456 | 18.36 |
+| **scheat -9** | 35,634,260 | 16.81 |
+| **scheat -8** | 36,872,851 | 17.40 |
+| **scheat -7** | 37,221,495 | 17.56 |
+| **scheat -6** | 38,833,007 | 18.32 |
 | zpaq -m5 | 39,113,069 | 18.45 |
 | **scheat -5** | 44,807,506 | 21.14 |
 | bzip3 | 46,426,615 | 21.91 |
@@ -76,10 +76,10 @@ Per file (bytes):
 | File | Original | xz -9e | 7z PPMd ultra | rar -m5 | zpaq -m5 | scheat -5 | scheat -7 | scheat -9 |
 |:--|--:|--:|--:|--:|--:|--:|--:|--:|
 | dickens | 10,192,446 | 2,831,212 | 2,280,125 | 3,032,351 | 2,094,787 | 2,803,760 | 2,203,264 | **2,090,335** |
-| mozilla | 51,220,480 | 13,376,240 | 15,911,902 | 15,148,330 | 12,041,099 | 12,163,639 | 10,616,081 | **9,961,936** |
+| mozilla | 51,220,480 | 13,376,240 | 15,911,902 | 15,148,330 | 12,041,099 | 12,163,639 | 10,634,069 | **9,986,124** |
 | mr | 9,970,564 | 2,751,892 | 2,320,767 | 2,769,925 | 2,181,349 | 1,729,915 | 1,725,203 | **1,725,184** |
 | nci | 33,553,445 | 1,449,272 | 1,484,569 | 1,858,761 | 1,251,149 | 1,501,726 | 1,155,713 | **1,078,015** |
-| ooffice | 6,152,192 | 2,427,224 | 2,496,139 | 2,302,341 | 1,766,594 | 2,050,321 | 1,745,407 | **1,670,539** |
+| ooffice | 6,152,192 | 2,427,224 | 2,496,139 | 2,302,341 | 1,766,594 | 2,050,321 | 1,621,090 | **1,570,851** |
 | osdb | 10,085,684 | 2,844,556 | 2,384,175 | 3,236,993 | 2,204,782 | 2,849,264 | 2,301,852 | **2,204,389** |
 | reymont | 6,627,202 | 1,315,592 | 1,054,299 | 1,444,845 | 956,543 | 1,304,127 | 986,250 | **937,268** |
 | samba | 21,606,400 | 3,739,524 | 3,815,315 | 4,106,517 | 3,053,862 | 3,505,100 | 2,814,630 | **2,699,174** |
@@ -94,36 +94,36 @@ One thread, 31.78 MB (dickens, ooffice, osdb, xml), wall-clock time including pr
 
 | Program | Size % | Compress MB/s | Decompress MB/s | Compress MiB | Decompress MiB |
 |:--|--:|--:|--:|--:|--:|
-| gzip -9 | 35.63 | 12.70 | 122.29 | < 25 | < 25 |
-| lz4 -12 | 39.78 | 13.79 | 557.79 | < 25 | < 25 |
-| bzip2 -9 | 28.03 | 12.04 | 24.82 | < 25 | < 25 |
-| zstd -3 | 34.49 | 154.84 | 530.29 | < 25 | < 25 |
-| zstd -19 | 28.33 | 1.97 | 444.56 | 97 | < 25 |
-| zstd -22 long | 28.32 | 1.66 | 334.73 | 274 | < 25 |
-| brotli -11 | 26.92 | 0.48 | 230.23 | 132 | < 25 |
-| xz -9e | 26.87 | 1.68 | 55.92 | 153 | < 25 |
-| 7z LZMA2 ultra | 26.95 | 1.85 | 53.87 | 126 | < 25 |
-| 7z PPMd ultra | 23.67 | 3.95 | 3.76 | 247 | 246 |
-| rar -m5 | 28.50 | 3.91 | 139.53 | 321 | < 25 |
-| bzip3 | 23.38 | 7.96 | 7.02 | 283 | 283 |
-| zpaq -m5 | 20.12 | 0.38 | 0.38 | 304 | 303 |
-| **scheat -0** | 100.00 | 332.19 | 366.93 | 31 | < 25 |
-| **scheat -1** | 34.58 | 11.51 | 25.48 | 44 | 30 |
-| **scheat -2** | 31.15 | 7.22 | 28.29 | 56 | 30 |
-| **scheat -3** | 29.57 | 3.56 | 29.34 | 79 | < 25 |
-| **scheat -4** | 26.42 | 1.78 | 30.58 | 118 | < 25 |
-| **scheat -5** | 25.63 | 1.43 | 28.07 | 121 | < 25 |
-| **scheat -6** | 21.43 | 0.86 | 0.89 | 284 | 263 |
-| **scheat -7** | 20.71 | 0.59 | 0.59 | 387 | 386 |
-| **scheat -8** | 20.30 | 0.55 | 0.56 | 686 | 681 |
-| **scheat -9** | 19.76 | 0.42 | 0.39 | 896 | 887 |
+| gzip -9 | 35.63 | 12.43 | 113.50 | < 25 | < 25 |
+| lz4 -12 | 39.78 | 13.79 | 535.20 | < 25 | < 25 |
+| bzip2 -9 | 28.03 | 11.39 | 23.63 | < 25 | < 25 |
+| zstd -3 | 34.49 | 147.98 | 518.06 | < 25 | < 25 |
+| zstd -19 | 28.33 | 2.09 | 467.04 | 97 | < 25 |
+| zstd -22 long | 28.32 | 1.77 | 457.75 | 274 | < 25 |
+| brotli -11 | 26.92 | 0.50 | 189.29 | 132 | < 25 |
+| xz -9e | 26.87 | 1.67 | 52.10 | 153 | < 25 |
+| 7z LZMA2 ultra | 26.95 | 2.05 | 63.61 | 126 | < 25 |
+| 7z PPMd ultra | 23.67 | 4.99 | 4.55 | 247 | 246 |
+| rar -m5 | 28.50 | 4.20 | 162.53 | 321 | < 25 |
+| bzip3 | 23.38 | 8.55 | 7.93 | 283 | 283 |
+| zpaq -m5 | 20.12 | 0.41 | 0.42 | 304 | 303 |
+| **scheat -0** | 100.00 | 363.98 | 447.95 | 31 | < 25 |
+| **scheat -1** | 34.58 | 12.49 | 26.99 | 44 | 30 |
+| **scheat -2** | 31.15 | 8.18 | 29.50 | 56 | 30 |
+| **scheat -3** | 29.57 | 3.86 | 31.60 | 79 | < 25 |
+| **scheat -4** | 26.42 | 1.88 | 31.37 | 118 | < 25 |
+| **scheat -5** | 25.63 | 1.52 | 33.23 | 121 | < 25 |
+| **scheat -6** | 21.10 | 0.92 | 0.94 | 284 | 263 |
+| **scheat -7** | 20.32 | 0.59 | 0.60 | 396 | 389 |
+| **scheat -8** | 19.92 | 0.59 | 0.58 | 686 | 681 |
+| **scheat -9** | 19.45 | 0.45 | 0.45 | 949 | 941 |
 
 ## Where Scheat loses
 
 - **scheat -9** gives the smallest file for 95 of 98 files.
 - **scheat -7** gives the smallest file for 86 of 98 files.
 - **scheat -5** gives the smallest file for 55 of 98 files (zpaq, which is as slow as level 9, not counted).
-- Of the applications, another program (zpaq not counted) compresses these better than level 5: Node.js (Windows, x64) (7z -mx=9, 0.8 %); Node.js (macOS, ARM64) (7z -mx=9 -md=512m, 4.8 %); Rust compiler (Linux, x64) (7z -mx=9 -md=512m, 2.1 %).
+- Of the applications, another program (zpaq not counted) compresses these better than level 5: Node.js (Windows, x64) (7z -mx=9, 0.9 %); Node.js (macOS, ARM64) (7z -mx=9 -md=512m, 3.4 %); Rust compiler (Linux, x64) (7z -mx=9 -md=512m, 2.1 %).
 
 All files that another program compresses better than level 9:
 
@@ -135,7 +135,7 @@ All files that another program compresses better than level 9:
 
 Also keep in mind:
 
-- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches 34.6 % at 12 MB/s and 25 MB/s back, `zstd -3` 34.5 % at 155 MB/s and 530 MB/s back. Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.
+- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches 34.6 % at 12 MB/s and 27 MB/s back, `zstd -3` 34.5 % at 148 MB/s and 518 MB/s back. Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.
 - **Decompression at levels 6-9 takes as long as compression.** That is inherent to context mixing. Archives that are read often should use
   level 5 or below.
 - **MP3, MP4, AAC, WebP and other modern media** cannot be reduced noticeably; Scheat stores them almost unchanged.
@@ -170,7 +170,7 @@ python3 bench/bench.py report
 | gzip -9 | gzip 1.12 |
 | lz4 -12 | *** LZ4 command line interface 64-bits v1.9.4, by Yann Collet *** |
 | rar -m5 | RAR 7.00   Copyright (c) 1993-2024 Alexander Roshal   26 Feb 2024 |
-| scheat -9 | scheat 1.1.0 |
+| scheat -9 | scheat 1.2.0 |
 | xz -9e | xz (XZ Utils) 5.4.5 |
 | zpaq -m5 | zpaq v7.15 journaling archiver, compiled Jan  5 2021 |
 | zstd -19 | *** Zstandard CLI (64-bit) v1.5.5, by Yann Collet *** |

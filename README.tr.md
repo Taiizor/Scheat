@@ -22,7 +22,7 @@ aynısını** geri kurar.
   <img src="docs/images/everyday-light.svg" alt="Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi">
 </picture>
 
-Scheat'in ayarlanmasında kullanılmamış 86 açık dosyada (127 MB) `scheat -9`, diğer 13 programın en iyisinden (`zpaq -m5`) **%10 daha az yer** kaplıyor. İkisinden de yaklaşık 70 kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden (`7z LZMA2 ultra`) %6 daha az yer kaplıyor. Bütün hâlindeki 4 uygulamada (799 MB) 5. düzey, iki 7-Zip ayarının en iyisinden %1 daha az, 7. düzey ise %17 daha az yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)
+Scheat'in ayarlanmasında kullanılmamış 86 açık dosyada (127 MB) `scheat -9`, diğer 13 programın en iyisinden (`zpaq -m5`) **%10 daha az yer** kaplıyor. İkisinden de yaklaşık 70 kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden (`7z LZMA2 ultra`) %6 daha az yer kaplıyor. Bütün hâlindeki 4 uygulamada (799 MB) 5. düzey, iki 7-Zip ayarının en iyisinden %2 daha az, 7. düzey ise %20 daha az yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **İçine baktığı türler:** ZIP ve ZIP tabanlı her şey (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF,
@@ -83,18 +83,18 @@ Girdi dosyaları asla silinmez, `--force` verilmedikçe hiçbir şeyin üzerine 
 <!-- bench:levels -->
 | Düzey | Ne için? | Boyut | Sıkıştırma | Açma | Bellek |
 |:-:|:--|--:|--:|--:|--:|
-| 0 | yalnız saklama; sağlama değeri ve klasör desteğiyle | %100.0 | 332 | 367 | 31 MiB |
-| 1 | en hızlısı; dosyaların içine bakmaz | %34.6 | 11.5 | 25 | 44 MiB |
-| 2 | hızlı, dosyaların içine bakar | %31.1 | 7.2 | 28 | 56 MiB |
-| 3 | günlük yedekler | %29.6 | 3.6 | 29 | 79 MiB |
-| 4 | biraz daha küçük | %26.4 | 1.8 | 31 | 118 MiB |
-| 5 | **varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır | %25.6 | 1.4 | 28 | 121 MiB |
-| 6 | süresi kısıtlı arşivler | %21.4 | 0.9 | 0.9 | 284 MiB |
-| 7 | arşivler | %20.7 | 0.6 | 0.6 | 387 MiB |
-| 8 | uzun süreli arşivler | %20.3 | 0.5 | 0.6 | 686 MiB |
-| 9 | en küçük sonuç, sabır ister | %19.8 | 0.4 | 0.4 | 896 MiB |
+| 0 | yalnız saklama; sağlama değeri ve klasör desteğiyle | %100.0 | 364 | 448 | 31 MiB |
+| 1 | en hızlısı; dosyaların içine bakmaz | %34.6 | 12.5 | 27 | 44 MiB |
+| 2 | hızlı, dosyaların içine bakar | %31.1 | 8.2 | 30 | 56 MiB |
+| 3 | günlük yedekler | %29.6 | 3.9 | 32 | 79 MiB |
+| 4 | biraz daha küçük | %26.4 | 1.9 | 31 | 118 MiB |
+| 5 | **varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır | %25.6 | 1.5 | 33 | 121 MiB |
+| 6 | süresi kısıtlı arşivler | %21.1 | 0.9 | 0.9 | 284 MiB |
+| 7 | arşivler | %20.3 | 0.6 | 0.6 | 396 MiB |
+| 8 | uzun süreli arşivler | %19.9 | 0.6 | 0.6 | 686 MiB |
+| 9 | en küçük sonuç, sabır ister | %19.4 | 0.4 | 0.5 | 949 MiB |
 
-Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; `dickens`, `ooffice`, `osdb`, `xml` dosyalarında (31.78 MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: %26.9, 1.7, 56. 1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır.
+Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; `dickens`, `ooffice`, `osdb`, `xml` dosyalarında (31.78 MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: %26.9, 1.7, 52. 1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır.
 <!-- /bench:levels -->
 
 Açmak da yaklaşık sıkıştırmak kadar bellek ister. İş parçacığı sayısı sonucu hiçbir zaman değiştirmez.

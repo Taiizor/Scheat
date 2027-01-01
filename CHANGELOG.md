@@ -6,7 +6,10 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
-Programs become smaller again: those for ARM64 at all levels, and all at levels 6 to 9.
+## [1.3.0]
+
+Programs become smaller again: those for ARM64 at all levels, and all at levels 6 to 9. The four whole
+applications of the benchmark need 5 % less space at level 7 than with 1.2.
 
 ### Added
 
@@ -17,6 +20,7 @@ Programs become smaller again: those for ARM64 at all levels, and all at levels 
 
 ### Changed
 
+- Small ARM64 programs can become 1 to 3 % larger at levels 1 to 3.
 - **Archives with ARM64 programs, and at levels 6 to 9 those with any programs, need Scheat 1.3 or newer.**
   Older versions refuse them and say that the file was written by a newer version. Everything else, and
   programs for x86 at levels 1 to 5, can still be read by Scheat 1.2. Files of all older versions can be read.
@@ -68,7 +72,8 @@ First release. Format version 1.
 - Native implementations in Rust, Go and C# that produce identical files.
 - Format specification, test vectors, fuzzers and a reproducible benchmark.
 
-[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Taiizor/Scheat/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Taiizor/Scheat/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Taiizor/Scheat/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Taiizor/Scheat/releases/tag/v1.0.0

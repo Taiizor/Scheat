@@ -68,16 +68,16 @@ Good to know:
 ## Speed
 
 Scheat trades time for size; if you need hundreds of megabytes per second, use zstd or lz4. One
-thread of a 2.1 GHz Xeon, CPU time, 5 MB of English text and 5 MB of Windows programs, compared with the C
+thread of a 2.3 GHz Xeon, CPU time, 5 MB of English text and 5 MB of Windows programs, compared with the C
 library (gcc 13 -O3, AVX2):
 
 | | Compress | Decompress |
 |---|---|---|
-| Level 3, text / programs | 4.0 / 2.4 MB/s | 30 / 13 MB/s |
-| Level 5, text / programs | 1.2 / 1.4 MB/s | 32 / 13 MB/s |
-| Level 7, text / programs | 0.32 / 0.30 MB/s | 0.27 / 0.28 MB/s |
-| Time relative to C, levels 3 and 5 | 1.05 to 1.25 | 0.9 to 1.1 |
-| Time relative to C, level 7 | 1.8 to 1.9 | 1.6 to 1.9 |
+| Level 3, text / programs | 5.7 / 5.1 MB/s | 42 / 33 MB/s |
+| Level 5, text / programs | 1.7 / 2.3 MB/s | 48 / 34 MB/s |
+| Level 7, text / programs | 0.43 / 0.42 MB/s | 0.44 / 0.42 MB/s |
+| Time relative to C, levels 3 and 5 | 1.2 to 1.3 | 0.9 to 1.0 |
+| Time relative to C, level 7 | 2.3 to 2.4 | 2.3 to 2.4 |
 
 The difference at levels 6 to 9 comes from vector instructions and large memory pages, which Go
 does not offer. More threads help from about 1 MB of input on at levels 6 and 7, and from 8 to 32 MB

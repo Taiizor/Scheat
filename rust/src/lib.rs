@@ -34,6 +34,7 @@
 mod analyse;
 mod arm64;
 mod bits;
+mod bwt;
 mod code;
 mod common;
 mod deflate;

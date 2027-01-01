@@ -18,6 +18,8 @@ const APM_BINS: usize = 25;
 /// Size of the C library's model structure without the hash tables. The memory
 /// figure in the frame header is computed from it, so it is part of the format.
 const MIX_STRUCT: u64 = 14_445_920;
+/// What skipping needs in addition.
+const SURE_STRUCT: u64 = 394_656;
 
 /// Statistics of one bit in one context, packed: bits 0-15 P(1), bits 16-23 the last
 /// seven bits seen (behind a leading 1), bits 24-31 how often it was seen.
@@ -87,6 +89,80 @@ pub(crate) struct Mix {
     mm_shift: u32,
     mlen: i32,
     full: usize,
+    /// Bytes that are almost certain are coded with one decision (since 1.5).
+    skip: bool,
+    sure: Sure,
+    /// The last eight guesses of the match; 0: there is none.
+    mhist: u32,
+}
+
+/// Is the next byte the one after the last match? Answered before the contexts are looked at,
+/// and if the answer is almost certain, this one decision replaces the eight for the bits.
+#[derive(Clone)]
+struct Sure {
+    /// Length of the match, the last four guesses.
+    by_length: [[u16; 16]; 30],
+    /// The byte, and what comes before it.
+    by_last: Box<[u16; 65536]>,
+    by_four: Box<[u16; 65536]>,
+    by_word: Box<[u16; 65536]>,
+    w: [[i32; 4]; 30],
+}
+/// Of 65536: from here on, the one decision is taken...
+const SURE: i32 = 65000;
+/// ... and below this, not even considered.
+const SURE_GATE: i32 = 52000;
+/// An estimate, and what it is made of.
+#[derive(Default)]
+struct Guess {
+    p: i32,
+    /// Below the gate: only the first probability counts.
+    small: bool,
+    length: (usize, usize),
+    at: [usize; 3],
+    x: [i32; 4],
+}
+impl Sure {
+    fn new() -> Sure {
+        let by_length = std::array::from_fn(|i| [if i < 8 { 50000 } else { 62000 }; 16]);
+        Sure { by_length, by_last: boxed(57000), by_four: boxed(57000), by_word: boxed(57000), w: [[20000; 4]; 30] }
+    }
+    #[inline(always)]
+    fn guess(&self, len: i32, hist: u32, c4: u32, word: u32, ch: u32) -> Guess {
+        let k = match len {
+            ..16 => len,
+            16..32 => 16 + (len - 16) / 4,
+            32..256 => 20 + len / 32,
+            256..1024 => 28,
+            _ => 29,
+        } as usize;
+        let length = (k.min(29), hist as usize & 15);
+        let first = self.by_length[length.0][length.1];
+        if (first as i32) < SURE_GATE {
+            return Guess { p: 1, small: true, length, ..Guess::default() };
+        }
+        let key = m(ch + 256, M1);
+        let at = [((c4 & 255) << 8 | ch) as usize, ((m(c4, GOLD) ^ key) >> 16) as usize, ((m(word.wrapping_add(c4 & 255), 0x85EB_CA6B) ^ key) >> 16) as usize];
+        let x = [first, self.by_last[at[0] & 0xffff], self.by_four[at[1] & 0xffff], self.by_word[at[2] & 0xffff]].map(stretch16);
+        let d: i32 = x.iter().zip(&self.w[length.0]).map(|(x, w)| x * w).sum();
+        Guess { p: squash14(d >> 10).clamp(1, 65520), small: false, length, at, x }
+    }
+    #[inline(always)]
+    fn learn(&mut self, g: &Guess, yes: bool) {
+        let y = if yes { 65535 } else { 0 };
+        let move_to = |p: &mut u16, rate: i32| *p = (*p as i32 + ((y - *p as i32) >> rate)) as u16;
+        move_to(&mut self.by_length[g.length.0][g.length.1], 6);
+        if g.small {
+            return;
+        }
+        let e = ((y - g.p) * 12) >> 10;
+        for (w, x) in self.w[g.length.0].iter_mut().zip(&g.x) {
+            *w = (*w + ((x * e + 8192) >> 14)).clamp(-(1 << 17), 1 << 17);
+        }
+        move_to(&mut self.by_last[g.at[0] & 0xffff], 5);
+        move_to(&mut self.by_four[g.at[1] & 0xffff], 5);
+        move_to(&mut self.by_word[g.at[2] & 0xffff], 5);
+    }
 }
 
 /// Everything that depends on the count `n` of a slot: bits 0-15 adaptation rate, bits
@@ -166,13 +242,14 @@ fn match_bits(bytes: usize) -> u32 {
     b
 }
 /// Memory of one model, as stated in the frame header.
-pub(crate) fn mix_memory(bytes: usize, full: usize, tab_bits: u32) -> u64 {
-    MIX_STRUCT + table_buckets(bytes, tab_bits) as u64 * 64 * contexts(full) as u64 + (4 << match_bits(bytes))
+pub(crate) fn mix_memory(bytes: usize, full: usize, tab_bits: u32, skip: bool) -> u64 {
+    MIX_STRUCT + if skip { SURE_STRUCT } else { 0 } + table_buckets(bytes, tab_bits) as u64 * 64 * contexts(full) as u64 + (4 << match_bits(bytes))
 }
 
 impl Mix {
-    /// `bytes`: total input the model will see; `full`: context set, 0 (light), 1 or 2 (maximum).
-    pub(crate) fn new(bytes: usize, full: usize, tab_bits: u32) -> Res<Mix> {
+    /// `bytes`: total input the model will see; `full`: context set, 0 (light), 1 or 2 (maximum);
+    /// `skip`: see [`Sure`].
+    pub(crate) fn new(bytes: usize, full: usize, tab_bits: u32, skip: bool) -> Res<Mix> {
         let n = table_buckets(bytes, tab_bits);
         let mb = match_bits(bytes);
         let mut hist = [0u16; 1024];
@@ -207,7 +284,7 @@ impl Mix {
             ir: [Rls::EMPTY; 4],
             ierr: boxed(0),
             ind: boxed([hist; MIX_CTX + 1]),
-            mm_p: std::array::from_fn(|i| (65535 - 20000 / (i + 1)) as u16),
+            mm_p: std::array::from_fn(|i| if skip && i > 40 { 50000 } else { (65535 - 20000 / (i + 1)) as u16 }),
             tab: Table::new(n * BUCKET * contexts(full))?,
             mm: zeroed(1 << mb)?,
             line: 0,
@@ -221,6 +298,9 @@ impl Mix {
             mm_shift: 64 - mb,
             mlen: 0,
             full,
+            skip,
+            sure: Sure::new(),
+            mhist: 0,
         })
     }
 
@@ -245,6 +325,7 @@ impl Mix {
             mm_p: self.mm_p,
             tab,
             mm,
+            sure: self.sure.clone(),
             ..*self
         })
     }
@@ -549,6 +630,7 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
     let mut c8 = last8(s, a);
     let (mut word, mut prev, mut prev2) = (mx.word, mx.prev, mx.prev2);
     let (mut line, mut line2, mut mptr, mut mlen) = (mx.line, mx.line2, mx.mptr, mx.mlen);
+    let (skip, mut mhist) = (mx.skip, mx.mhist);
     let s = &mut s[..end];
     let (mut x86, mut arm) = (X86::new(), (mode == 5).then(Arm::new));
 
@@ -557,314 +639,358 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
         let c4 = c8 as u32;
         let c1 = c4 & 255;
         let mh = ((c8 & 0xffff_ffff_ffff).wrapping_mul(GOLD64) >> mx.mm_shift) as usize;
-        let mut h = [0u32; MIX_CTX]; // only CTX are used
+        if let Some(arm) = arm.as_mut().filter(|_| (pos as u32).wrapping_sub(par) & 3 == 0) {
+            arm.next(c4);
+        }
         let (mut col, mut near) = (0u32, c1);
         let (mut pd, mut pd32, mut slope) = (0.0, 0, 0);
-        match mode {
-            0 => {
-                let wh = m(word, M1);
-                let lc = pos - line;
-                let u = line2 + lc; // same column, previous line
-                let up = if u < line && lc < 4096 { s[u] as u32 } else { 0 };
-                let table = m(up << 8 | c1, M3).wrapping_add(m(lc.min(255) as u32, M4)).wrapping_add(9);
-                if FULL == 2 {
-                    let up1 = if u + 1 < line && lc < 4096 { s[u + 1] as u32 } else { 0 };
-                    for i in 0..6 {
-                        h[i] = order(c8, i as u32 + 1);
-                    }
-                    h[6] = wh.wrapping_add(m(c1, M2)).wrapping_add(77);
-                    h[7] = wh ^ m(prev, M3).wrapping_add(991);
-                    h[8] = wh ^ m(prev2, M5).wrapping_add(1777);
-                    h[9] = table;
-                    h[10] = order(c8, 8);
-                    h[11] = (wh ^ m(prev, M3).wrapping_add(313)).wrapping_add(m(prev2, M4));
-                    h[12] = m(c4 & 0xff_ff00, M1).wrapping_add(1);
-                    h[13] = m(up << 16 | up1 << 8 | c1, M2).wrapping_add(m(c4 >> 8 & 255, M3)).wrapping_add(21);
-                } else if FULL == 1 {
-                    for (h, n) in h.iter_mut().zip([1, 2, 3, 4, 6]) {
-                        *h = order(c8, n);
-                    }
-                    h[5] = wh ^ m(prev2, M5).wrapping_add(1777);
-                    h[6] = wh.wrapping_add(m(c1, M2)).wrapping_add(77);
-                    h[7] = wh ^ m(prev, M3).wrapping_add(991);
-                    h[8] = table;
-                } else {
-                    for (h, n) in h.iter_mut().zip([2, 3, 4, 6]) {
-                        *h = order(c8, n);
-                    }
-                    h[4] = wh ^ m(prev, M3).wrapping_add(991);
-                    h[5] = table;
-                }
-            }
-            1 => {
-                let x0 = m(c4 & 0xff_ff00, M1).wrapping_add(1);
-                let x2 = m(c4 & 0xf0f0_f0f0, M3).wrapping_add(3);
-                if FULL > 0 {
-                    for i in 0..6 {
-                        h[i] = order(c8, i as u32 + 1);
-                    }
-                    h[6] = x0;
-                    h[7] = m(c4 & 0xff00_ff00, M2).wrapping_add(2);
-                    h[8] = x2;
-                    h[9] = m(c4 >> 16, M4).wrapping_add(4);
-                    if FULL == 2 {
-                        h[10] = order(c8, 8);
-                        h[11] = m(c4 & 0xffff_ff00, M5).wrapping_add(5);
-                        h[12] = m(pos as u32 & 3, M2).wrapping_add(m(c1, M1)).wrapping_add(m(c4 >> 24, M3)).wrapping_add(6);
-                        h[13] = (((c8 & 0x00ff_00ff_00ff_00ff).wrapping_mul(GOLD64) >> 32) as u32).wrapping_add(7);
-                    }
-                } else {
-                    for i in 0..4 {
-                        h[i] = order(c8, i as u32 + 1);
-                    }
-                    h[4] = x0;
-                    h[5] = x2;
-                }
-            }
-            2 => {
-                let up = if pos >= row { s[pos - row] as u32 } else { 0 };
-                let up2 = if pos >= 2 * row { s[pos - 2 * row] as u32 } else { 0 };
-                col = (pos % row) as u32;
-                let k = if FULL > 0 { 6 } else { 2 };
-                if FULL > 0 {
-                    for i in 0..6 {
-                        h[i] = order(c8, i as u32 + 1);
-                    }
-                } else {
-                    h[0] = order(c8, 2);
-                    h[1] = order(c8, 3);
-                }
-                h[k] = m(up << 8 | c1, M1).wrapping_add(5);
-                h[k + 1] = m(up << 8 | up2, M2).wrapping_add(6);
-                h[k + 2] = m(col << 8 | c1, M3).wrapping_add(7);
-                h[k + 3] = m(col << 8 | up, M4).wrapping_add(8);
-                if FULL == 2 {
-                    let upl = if pos > row { s[pos - row - 1] as u32 } else { 0 };
-                    let upr = if row > 1 && pos >= row { s[pos - row + 1] as u32 } else { 0 };
-                    h[10] = m(up << 16 | upl << 8 | c1, M5).wrapping_add(12);
-                    h[11] = m(col << 16 | up << 8 | up2, GOLD).wrapping_add(13);
-                    h[12] = m(up << 16 | upr << 8 | c1, 0x2545_F491).wrapping_add(14);
-                    h[13] = m(col << 8 | (c4 >> 8 & 255), 0x85EB_CA6B).wrapping_add(15);
-                }
-            }
-            4 => {
-                col = x86.contexts::<FULL>(&mut h, c4, order(c8, 2), order(c8, 8));
-                near = col;
-            }
-            5 => {
-                if let Some(arm) = &mut arm {
-                    (col, near) = arm.contexts::<FULL>(&mut h, c4, (pos as u32).wrapping_sub(par) & 3);
-                }
-            }
-            _ => {
-                let ch = pos % bpp;
-                pd = pix_predict(&mut mx.ir[ch & 3], s, pos, lim, off);
-                pd32 = (pd * 32.0 + 0.5) as i32;
-                let px = |o: usize| if pos >= lim + o { s[pos - o] as u32 } else { 0 };
-                let (w, n, nw, ne) = (px(bpp), px(row), px(row + bpp), px(row - bpp));
-                let (p1, p2, pr) = (px(1), px(2), (pd + 0.5) as u32);
-                let gr = (w as i32 + n as i32 - nw as i32).clamp(0, 255) as u32;
-                let ea = if pos >= lim + row + bpp { pix_energy(&mx.ierr, pos, row, bpp) } else { 64 };
-                slope = 13_107_200 / (8 * ea + 30);
-                let eq = [4, 10, 20, 36, 60, 100, 180].iter().filter(|&&x| ea >= x).count() as u32;
-                let e1 = (mx.ierr[pos.wrapping_sub(1) & (PIX_ERR - 1)] as u32 >> 2).min(31);
-                let (v1, v3, v5) = (pr << 3 | eq, w << 16 | n << 8 | nw, p1 << 16 | p2 << 8 | n);
-                let (v6, v7, v8) = (pr << 8 | e1 << 3 | eq >> 1, gr << 3 | eq, n << 8 | ne);
-                if FULL > 0 {
-                    h[..10].copy_from_slice(&[pr, v1, w << 8 | n, v3, m(w << 24 | n << 16 | nw << 8 | ne, M1), v5, v6, v7, v8, p1 << 8 | w]);
-                    if FULL == 2 {
-                        let (nn, ww) = (px(2 * row), px(2 * bpp));
-                        h[10] = (pr << 8 | w) + (1 << 24);
-                        h[11] = (pr << 8 | n) + (2 << 24);
-                        h[12] = (n << 16 | nn << 8 | ne) + (3 << 24);
-                        h[13] = (w << 16 | ww << 8 | gr) + (4 << 24);
-                    }
-                } else {
-                    h[..6].copy_from_slice(&[v1, v3, v5, v6, v7, v8]);
-                }
-                for (i, h) in h[..NA].iter_mut().enumerate() {
-                    *h = m(*h ^ (ch as u32) << 28, GOLD).wrapping_add(m(i as u32, M3)).wrapping_add(11);
-                }
-                col = pr;
-            }
-        }
-
-        // ---- long match: where did the last six bytes occur before? ----
-        if mlen > 0 && s[mptr] as u32 == c1 {
+        let mut guess = None;
+        let mut next = 0; // what follows the match
+        let mut sure = false;
+        if skip && mhist != 0 {
+            // follow the match, even after a mistake
+            let ok = s[mptr] as u32 == c1;
             mptr += 1;
-            if mlen < 65535 {
-                mlen += 1;
+            mhist = (mhist * 2 + ok as u32) & 255;
+            mlen = if ok { mlen + (mlen < 65535) as i32 } else { 0 };
+            if mhist != 0 && mode != 3 {
+                next = s[mptr] as u32;
+                let g = mx.sure.guess(mlen, mhist, c4, word, next);
+                if g.p >= SURE {
+                    sure = if DECODE { c.bit_m::<DEC>(g.p as u32, 0) != 0 } else { s[pos] as u32 == next };
+                    if !DECODE {
+                        c.bit_m::<ENC>(g.p as u32, sure as u32);
+                    }
+                    mx.sure.learn(&g, sure);
+                } else {
+                    guess = Some(g);
+                }
             }
-        } else {
-            mlen = 0;
         }
-        if pos >= MATCH_MIN as usize {
-            let old = std::mem::replace(&mut mx.mm[mh], pos as u32);
-            if mlen == 0 && old != 0 {
-                mptr = old as usize;
-                while mlen < 400 && (mlen as usize) < mptr && s[mptr - 1 - mlen as usize] == s[pos - 1 - mlen as usize] {
+        let mut ch = next;
+        if !sure {
+            let mut h = [0u32; MIX_CTX]; // only CTX are used
+            match mode {
+                0 => {
+                    let wh = m(word, M1);
+                    let lc = pos - line;
+                    let u = line2 + lc; // same column, previous line
+                    let up = if u < line && lc < 4096 { s[u] as u32 } else { 0 };
+                    let table = m(up << 8 | c1, M3).wrapping_add(m(lc.min(255) as u32, M4)).wrapping_add(9);
+                    if FULL == 2 {
+                        let up1 = if u + 1 < line && lc < 4096 { s[u + 1] as u32 } else { 0 };
+                        for i in 0..6 {
+                            h[i] = order(c8, i as u32 + 1);
+                        }
+                        h[6] = wh.wrapping_add(m(c1, M2)).wrapping_add(77);
+                        h[7] = wh ^ m(prev, M3).wrapping_add(991);
+                        h[8] = wh ^ m(prev2, M5).wrapping_add(1777);
+                        h[9] = table;
+                        h[10] = order(c8, 8);
+                        h[11] = (wh ^ m(prev, M3).wrapping_add(313)).wrapping_add(m(prev2, M4));
+                        h[12] = m(c4 & 0xff_ff00, M1).wrapping_add(1);
+                        h[13] = m(up << 16 | up1 << 8 | c1, M2).wrapping_add(m(c4 >> 8 & 255, M3)).wrapping_add(21);
+                    } else if FULL == 1 {
+                        for (h, n) in h.iter_mut().zip([1, 2, 3, 4, 6]) {
+                            *h = order(c8, n);
+                        }
+                        h[5] = wh ^ m(prev2, M5).wrapping_add(1777);
+                        h[6] = wh.wrapping_add(m(c1, M2)).wrapping_add(77);
+                        h[7] = wh ^ m(prev, M3).wrapping_add(991);
+                        h[8] = table;
+                    } else {
+                        for (h, n) in h.iter_mut().zip([2, 3, 4, 6]) {
+                            *h = order(c8, n);
+                        }
+                        h[4] = wh ^ m(prev, M3).wrapping_add(991);
+                        h[5] = table;
+                    }
+                }
+                1 => {
+                    let x0 = m(c4 & 0xff_ff00, M1).wrapping_add(1);
+                    let x2 = m(c4 & 0xf0f0_f0f0, M3).wrapping_add(3);
+                    if FULL > 0 {
+                        for i in 0..6 {
+                            h[i] = order(c8, i as u32 + 1);
+                        }
+                        h[6] = x0;
+                        h[7] = m(c4 & 0xff00_ff00, M2).wrapping_add(2);
+                        h[8] = x2;
+                        h[9] = m(c4 >> 16, M4).wrapping_add(4);
+                        if FULL == 2 {
+                            h[10] = order(c8, 8);
+                            h[11] = m(c4 & 0xffff_ff00, M5).wrapping_add(5);
+                            h[12] = m(pos as u32 & 3, M2).wrapping_add(m(c1, M1)).wrapping_add(m(c4 >> 24, M3)).wrapping_add(6);
+                            h[13] = (((c8 & 0x00ff_00ff_00ff_00ff).wrapping_mul(GOLD64) >> 32) as u32).wrapping_add(7);
+                        }
+                    } else {
+                        for i in 0..4 {
+                            h[i] = order(c8, i as u32 + 1);
+                        }
+                        h[4] = x0;
+                        h[5] = x2;
+                    }
+                }
+                2 => {
+                    let up = if pos >= row { s[pos - row] as u32 } else { 0 };
+                    let up2 = if pos >= 2 * row { s[pos - 2 * row] as u32 } else { 0 };
+                    col = (pos % row) as u32;
+                    let k = if FULL > 0 { 6 } else { 2 };
+                    if FULL > 0 {
+                        for i in 0..6 {
+                            h[i] = order(c8, i as u32 + 1);
+                        }
+                    } else {
+                        h[0] = order(c8, 2);
+                        h[1] = order(c8, 3);
+                    }
+                    h[k] = m(up << 8 | c1, M1).wrapping_add(5);
+                    h[k + 1] = m(up << 8 | up2, M2).wrapping_add(6);
+                    h[k + 2] = m(col << 8 | c1, M3).wrapping_add(7);
+                    h[k + 3] = m(col << 8 | up, M4).wrapping_add(8);
+                    if FULL == 2 {
+                        let upl = if pos > row { s[pos - row - 1] as u32 } else { 0 };
+                        let upr = if row > 1 && pos >= row { s[pos - row + 1] as u32 } else { 0 };
+                        h[10] = m(up << 16 | upl << 8 | c1, M5).wrapping_add(12);
+                        h[11] = m(col << 16 | up << 8 | up2, GOLD).wrapping_add(13);
+                        h[12] = m(up << 16 | upr << 8 | c1, 0x2545_F491).wrapping_add(14);
+                        h[13] = m(col << 8 | (c4 >> 8 & 255), 0x85EB_CA6B).wrapping_add(15);
+                    }
+                }
+                4 => {
+                    col = x86.contexts::<FULL>(&mut h, c4, order(c8, 2), order(c8, 8));
+                    near = col;
+                }
+                5 => {
+                    if let Some(arm) = &mut arm {
+                        (col, near) = arm.contexts::<FULL>(&mut h, c4, (pos as u32).wrapping_sub(par) & 3);
+                    }
+                }
+                _ => {
+                    let ch = pos % bpp;
+                    pd = pix_predict(&mut mx.ir[ch & 3], s, pos, lim, off);
+                    pd32 = (pd * 32.0 + 0.5) as i32;
+                    let px = |o: usize| if pos >= lim + o { s[pos - o] as u32 } else { 0 };
+                    let (w, n, nw, ne) = (px(bpp), px(row), px(row + bpp), px(row - bpp));
+                    let (p1, p2, pr) = (px(1), px(2), (pd + 0.5) as u32);
+                    let gr = (w as i32 + n as i32 - nw as i32).clamp(0, 255) as u32;
+                    let ea = if pos >= lim + row + bpp { pix_energy(&mx.ierr, pos, row, bpp) } else { 64 };
+                    slope = 13_107_200 / (8 * ea + 30);
+                    let eq = [4, 10, 20, 36, 60, 100, 180].iter().filter(|&&x| ea >= x).count() as u32;
+                    let e1 = (mx.ierr[pos.wrapping_sub(1) & (PIX_ERR - 1)] as u32 >> 2).min(31);
+                    let (v1, v3, v5) = (pr << 3 | eq, w << 16 | n << 8 | nw, p1 << 16 | p2 << 8 | n);
+                    let (v6, v7, v8) = (pr << 8 | e1 << 3 | eq >> 1, gr << 3 | eq, n << 8 | ne);
+                    if FULL > 0 {
+                        h[..10].copy_from_slice(&[pr, v1, w << 8 | n, v3, m(w << 24 | n << 16 | nw << 8 | ne, M1), v5, v6, v7, v8, p1 << 8 | w]);
+                        if FULL == 2 {
+                            let (nn, ww) = (px(2 * row), px(2 * bpp));
+                            h[10] = (pr << 8 | w) + (1 << 24);
+                            h[11] = (pr << 8 | n) + (2 << 24);
+                            h[12] = (n << 16 | nn << 8 | ne) + (3 << 24);
+                            h[13] = (w << 16 | ww << 8 | gr) + (4 << 24);
+                        }
+                    } else {
+                        h[..6].copy_from_slice(&[v1, v3, v5, v6, v7, v8]);
+                    }
+                    for (i, h) in h[..NA].iter_mut().enumerate() {
+                        *h = m(*h ^ (ch as u32) << 28, GOLD).wrapping_add(m(i as u32, M3)).wrapping_add(11);
+                    }
+                    col = pr;
+                }
+            }
+
+            // ---- long match: where did the last six bytes occur before? ----
+            if skip {
+                let at = mx.mm[mh] as usize;
+                if mlen < MATCH_MIN && pos >= MATCH_MIN as usize && at != 0 {
+                    // a better one?
+                    let same = s[..at].iter().rev().zip(s[..pos].iter().rev()).take(32).take_while(|(a, b)| a == b).count() as i32;
+                    if same >= MATCH_MIN {
+                        (mptr, mlen, mhist) = (at, same, 255);
+                    }
+                }
+            } else if mlen > 0 && s[mptr] as u32 == c1 {
+                mptr += 1;
+                if mlen < 65535 {
                     mlen += 1;
                 }
-                if mlen < MATCH_MIN {
-                    mlen = 0;
+            } else {
+                mlen = 0;
+            }
+            if pos >= MATCH_MIN as usize {
+                let old = std::mem::replace(&mut mx.mm[mh], pos as u32);
+                if !skip && mlen == 0 && old != 0 {
+                    mptr = old as usize;
+                    while mlen < 400 && (mlen as usize) < mptr && s[mptr - 1 - mlen as usize] == s[pos - 1 - mlen as usize] {
+                        mlen += 1;
+                    }
+                    if mlen < MATCH_MIN {
+                        mlen = 0;
+                    }
                 }
             }
-        }
-        let ml = match mlen {
-            ..16 => mlen,
-            16..32 => 16 + (mlen - 16) / 4,
-            32..400 => 20 + mlen / 32,
-            _ => 40,
-        } as usize
-            & 63;
-        let mq = 1 + (mlen >= 16) as usize + (mlen >= 32) as usize;
-        let expect = if mlen > 0 { s[mptr] as u32 | 256 } else { 0 };
+            let found = if skip { mhist != 0 } else { mlen > 0 };
+            let ml = match mlen {
+                ..1 if found => 41 + (mhist >> 1 & 1) as i32,
+                ..16 => mlen,
+                16..32 => 16 + (mlen - 16) / 4,
+                32..400 => 20 + mlen / 32,
+                _ => 40,
+            } as usize
+                & 63;
+            let mq = 1 + (mlen >= 16) as usize + (mlen >= 32) as usize;
+            let expect = if found { s[mptr] as u32 | 256 } else { 0 };
 
-        let lr = (393 + 5_369_856 / (4096 + mx.seen)) as i32;
-        if mx.seen < 1 << 30 {
-            mx.seen += 1;
-        }
-        let wbs = match mode {
-            3.. => &mut mx.w_pix[(col as usize & 255) * 8..][..8],
-            2 => &mut mx.w_col[(col as usize & 255) * 8..][..8],
-            _ => &mut mx.w_c1[c1 as usize * 8..][..8],
-        };
-        let o3 = m(c4 & 0xff_ffff, GOLD) >> 16;
-        let o1 = if mode == 3 { col } else { near };
-        let byte = if DECODE { 0 } else { s[pos] as u32 };
-        if !DECODE {
-            // the whole byte is known
-            let nodes = (0..8).map(|b| 128 >> b | byte >> (b + 1));
-            let second = m(16 | byte >> 4, M5);
-            let tables = mx.tab.get().chunks_exact(per_ctx).zip(&h[..NA]);
-            let bucket = |t: &[u32], h: u32| t[bucket_index(mask, h) * BUCKET];
-            let buckets = tables.map(|(t, h)| bucket(t, *h) ^ bucket(t, h.wrapping_add(second)));
-            load_ahead(nodes.map(|c0| apm_rows(c0, o1, o3)), [apm1, apm2], buckets);
-        }
-        let mut c0 = 1u32;
-        // pixels: two guesses about the spread of the prediction errors
-        let mut near = Interval { a: 0, m: 0, z: 65536 };
-        let mut wide = Interval { a: 0, m: 0, z: 65536 };
-
-        for b in (0..8u32).rev().step_by(4) {
-            // ---- one nibble: a bucket per context ----
-            if b == 3 {
-                for h in &mut h[..NA] {
-                    *h = h.wrapping_add(m(c0, M5));
-                }
+            let lr = (393 + 5_369_856 / (4096 + mx.seen)) as i32;
+            if mx.seen < 1 << 30 {
+                mx.seen += 1;
             }
-            if DECODE {
-                // the first three levels of the tree
-                let nodes = [c0, c0 * 2, c0 * 2 + 1, c0 * 4, c0 * 4 + 1, c0 * 4 + 2, c0 * 4 + 3];
+            let wbs = match mode {
+                3.. => &mut mx.w_pix[(col as usize & 255) * 8..][..8],
+                2 => &mut mx.w_col[(col as usize & 255) * 8..][..8],
+                _ => &mut mx.w_c1[c1 as usize * 8..][..8],
+            };
+            let o3 = m(c4 & 0xff_ffff, GOLD) >> 16;
+            let o1 = if mode == 3 { col } else { near };
+            let byte = if DECODE { 0 } else { s[pos] as u32 };
+            if !DECODE {
+                // the whole byte is known
+                let nodes = (0..8).map(|b| 128 >> b | byte >> (b + 1));
+                let second = m(16 | byte >> 4, M5);
                 let tables = mx.tab.get().chunks_exact(per_ctx).zip(&h[..NA]);
-                let buckets = tables.map(|(t, h)| t[bucket_index(mask, *h) * BUCKET]);
-                load_ahead(nodes.into_iter().map(|c0| apm_rows(c0, o1, o3)), [apm1, apm2], buckets);
+                let bucket = |t: &[u32], h: u32| t[bucket_index(mask, h) * BUCKET];
+                let buckets = tables.map(|(t, h)| bucket(t, *h) ^ bucket(t, h.wrapping_add(second)));
+                load_ahead(nodes.map(|c0| apm_rows(c0, o1, o3)), [apm1, apm2], buckets);
             }
-            let mut tabs = mx.tab.get_mut().chunks_exact_mut(per_ctx);
-            let cur: [&mut [u32; BUCKET]; NA] = std::array::from_fn(|i| {
-                let Some(t) = tabs.next() else { unreachable!("there is a table for every context") };
-                find_bucket(t, mask, h[i])
-            });
+            let mut c0 = 1u32;
+            // pixels: two guesses about the spread of the prediction errors
+            let mut near = Interval { a: 0, m: 0, z: 65536 };
+            let mut wide = Interval { a: 0, m: 0, z: 65536 };
 
-            for b in (b - 3..=b).rev() {
-                let depth = 3 - (b & 3);
-                let node = (1 << depth | c0 & ((1 << depth) - 1)) as usize; // slot number, 1..=15
-                let (row1, row2) = apm_rows(c0, o1, o3);
-                let (row1, row2) = (&mut apm1[row1], &mut apm2[row2]);
+            for b in (0..8u32).rev().step_by(4) {
+                // ---- one nibble: a bucket per context ----
+                if b == 3 {
+                    for h in &mut h[..NA] {
+                        *h = h.wrapping_add(m(c0, M5));
+                    }
+                }
+                if DECODE {
+                    // the first three levels of the tree
+                    let nodes = [c0, c0 * 2, c0 * 2 + 1, c0 * 4, c0 * 4 + 1, c0 * 4 + 2, c0 * 4 + 3];
+                    let tables = mx.tab.get().chunks_exact(per_ctx).zip(&h[..NA]);
+                    let buckets = tables.map(|(t, h)| t[bucket_index(mask, *h) * BUCKET]);
+                    load_ahead(nodes.into_iter().map(|c0| apm_rows(c0, o1, o3)), [apm1, apm2], buckets);
+                }
+                let mut tabs = mx.tab.get_mut().chunks_exact_mut(per_ctx);
+                let cur: [&mut [u32; BUCKET]; NA] = std::array::from_fn(|i| {
+                    let Some(t) = tabs.next() else { unreachable!("there is a table for every context") };
+                    find_bucket(t, mask, h[i])
+                });
 
-                // 1. every context predicts
-                let mut x = [0i16; LANES];
-                let mut known = 0u32;
-                let mut at = [0u16; NA];
-                for i in 0..NA {
-                    let q = cur[i][node & 15];
-                    let info = count_info(q);
-                    let k = ind_index(q, info);
-                    at[i] = k as u16;
-                    x[i] = weak_input(q as u16, confidence(info));
-                    x[ctx + i] = input(ind[i][k]) & known_mask(info) as i16;
-                    known |= (info >> 31) << i;
-                }
-                let seen = (32 - (known & orders).leading_zeros()) as usize; // the highest order that is not new
-                let mbit = expect != 0 && expect >> (b + 1) == c0;
-                let ebit = expect >> b & 1;
-                let ms = if mbit { mq } else { 0 };
-                let q0 = &mut mx.order0[(c0 & 255) as usize];
-                let info0 = count_info(*q0);
-                let ip0 = ind_index(*q0, info0);
-                if mode == 3 {
-                    let mid = ((c0 << (b + 1) & 255) + (1 << b)) as i32;
-                    x[lane_o0] = input(near.split(mid, pd32, slope));
-                    x[lane_o0 + 1] = input(wide.split(mid, pd32, slope * 2 / 5));
-                } else {
-                    x[lane_o0] = weak_input(*q0 as u16, confidence(info0));
-                    x[lane_o0 + 1] = input(ind[MIX_CTX][ip0]) & known_mask(info0) as i16;
-                }
-                if mbit {
-                    let st = input(mx.mm_p[ml]);
-                    x[lane_o0 + 2] = if ebit != 0 { st } else { -st };
-                }
-                x[LANES - 1] = 77 * 8;
-                let x = &x;
+                for b in (b - 3..=b).rev() {
+                    let depth = 3 - (b & 3);
+                    let node = (1 << depth | c0 & ((1 << depth) - 1)) as usize; // slot number, 1..=15
+                    let (row1, row2) = apm_rows(c0, o1, o3);
+                    let (row1, row2) = (&mut apm1[row1], &mut apm2[row2]);
 
-                // 2. a small gated network combines them
-                let wa = &mut w_c0[(c0 & 255) as usize];
-                let wb = &mut wbs[b as usize & 7];
-                let wc = &mut w_state[(seen * 32 + ms * 8 + b as usize) & 255];
-                let w2 = &mut w_final[(ms * 256 + c0 as usize) & 1023];
-                let (da, dc) = (dot(wa, x), dot(wc, x));
-                let db = if FULL > 0 { dot(wb, x) } else { 0 };
-                let sum = da as i64 * w2[0] as i64 + db as i64 * w2[1] as i64 + dc as i64 * w2[2] as i64;
-                let st = (sum >> 16).clamp(-(SQ_MAX as i64), SQ_MAX as i64) as i32;
-                let p0 = squash14(st);
-                let (q1, a1) = apm_get(row1, st);
-                let (mut p, mut a2) = ((p0 + q1) >> 1, 0);
-                if FULL > 0 {
-                    let q2;
-                    (q2, a2) = apm_get(row2, st);
-                    p = (2 * p0 + 3 * q1 + 3 * q2) >> 3;
-                }
-                let p = p.clamp(1, 65535) as u32;
+                    // 1. every context predicts
+                    let mut x = [0i16; LANES];
+                    let mut known = 0u32;
+                    let mut at = [0u16; NA];
+                    for i in 0..NA {
+                        let q = cur[i][node & 15];
+                        let info = count_info(q);
+                        let k = ind_index(q, info);
+                        at[i] = k as u16;
+                        x[i] = weak_input(q as u16, confidence(info));
+                        x[ctx + i] = input(ind[i][k]) & known_mask(info) as i16;
+                        known |= (info >> 31) << i;
+                    }
+                    let seen = (32 - (known & orders).leading_zeros()) as usize; // the highest order that is not new
+                    let mbit = expect != 0 && expect >> (b + 1) == c0;
+                    let ebit = expect >> b & 1;
+                    let ms = if mbit { mq } else { 0 };
+                    let q0 = &mut mx.order0[(c0 & 255) as usize];
+                    let info0 = count_info(*q0);
+                    let ip0 = ind_index(*q0, info0);
+                    if mode == 3 {
+                        let mid = ((c0 << (b + 1) & 255) + (1 << b)) as i32;
+                        x[lane_o0] = input(near.split(mid, pd32, slope));
+                        x[lane_o0 + 1] = input(wide.split(mid, pd32, slope * 2 / 5));
+                    } else {
+                        x[lane_o0] = weak_input(*q0 as u16, confidence(info0));
+                        x[lane_o0 + 1] = input(ind[MIX_CTX][ip0]) & known_mask(info0) as i16;
+                    }
+                    if mbit {
+                        let st = input(mx.mm_p[ml]);
+                        x[lane_o0 + 2] = if ebit != 0 { st } else { -st };
+                    }
+                    x[LANES - 1] = 77 * 8;
+                    let x = &x;
 
-                // 3. code the bit
-                let bit = if DECODE { c.bit_m::<DEC>(p, 0) } else { c.bit_m::<ENC>(p, byte >> b & 1) };
+                    // 2. a small gated network combines them
+                    let wa = &mut w_c0[(c0 & 255) as usize];
+                    let wb = &mut wbs[b as usize & 7];
+                    let wc = &mut w_state[(seen * 32 + ms * 8 + b as usize) & 255];
+                    let w2 = &mut w_final[(ms * 256 + c0 as usize) & 1023];
+                    let (da, dc) = (dot(wa, x), dot(wc, x));
+                    let db = if FULL > 0 { dot(wb, x) } else { 0 };
+                    let sum = da as i64 * w2[0] as i64 + db as i64 * w2[1] as i64 + dc as i64 * w2[2] as i64;
+                    let st = (sum >> 16).clamp(-(SQ_MAX as i64), SQ_MAX as i64) as i32;
+                    let p0 = squash14(st);
+                    let (q1, a1) = apm_get(row1, st);
+                    let (mut p, mut a2) = ((p0 + q1) >> 1, 0);
+                    if FULL > 0 {
+                        let q2;
+                        (q2, a2) = apm_get(row2, st);
+                        p = (2 * p0 + 3 * q1 + 3 * q2) >> 3;
+                    }
+                    let p = p.clamp(1, 65535) as u32;
 
-                // 4. learn from it
-                let y = if bit != 0 { 65535 } else { 0 };
-                let e2 = (y - p0) as i64;
-                w2[0] = clamp_w2(w2[0] as i64 + ((e2 * da as i64) >> 23));
-                w2[2] = clamp_w2(w2[2] as i64 + ((e2 * dc as i64) >> 23));
-                let error = |d: i32| ((y - squash14(d)) * lr) >> 10;
-                let target = (bit << 22) as i32;
-                row1[a1] += (target - row1[a1]) >> 6;
-                if FULL > 0 {
-                    w2[1] = clamp_w2(w2[1] as i64 + ((e2 * db as i64) >> 23));
-                    row2[a2] += (target - row2[a2]) >> 6;
-                    train([wa, wb, wc], x, [error(da), error(db), error(dc)]);
-                } else {
-                    train([wa, wc], x, [error(da), error(dc)]);
+                    // 3. code the bit
+                    let bit = if DECODE { c.bit_m::<DEC>(p, 0) } else { c.bit_m::<ENC>(p, byte >> b & 1) };
+
+                    // 4. learn from it
+                    let y = if bit != 0 { 65535 } else { 0 };
+                    let e2 = (y - p0) as i64;
+                    w2[0] = clamp_w2(w2[0] as i64 + ((e2 * da as i64) >> 23));
+                    w2[2] = clamp_w2(w2[2] as i64 + ((e2 * dc as i64) >> 23));
+                    let error = |d: i32| ((y - squash14(d)) * lr) >> 10;
+                    let target = (bit << 22) as i32;
+                    row1[a1] += (target - row1[a1]) >> 6;
+                    if FULL > 0 {
+                        w2[1] = clamp_w2(w2[1] as i64 + ((e2 * db as i64) >> 23));
+                        row2[a2] += (target - row2[a2]) >> 6;
+                        train([wa, wb, wc], x, [error(da), error(db), error(dc)]);
+                    } else {
+                        train([wa, wc], x, [error(da), error(dc)]);
+                    }
+                    nudge(&mut ind[MIX_CTX][ip0], y, known_mask(info0));
+                    *q0 = slot_update(*q0, info0, bit, y);
+                    for i in 0..NA {
+                        let q = &mut cur[i][node & 15];
+                        let info = count_info(*q);
+                        nudge(&mut ind[i][at[i] as usize & 1023], y, known_mask(info));
+                        *q = slot_update(*q, info, bit, y);
+                    }
+                    if mbit {
+                        nudge(&mut mx.mm_p[ml], if ebit == bit { 65535 } else { 0 }, !0);
+                    }
+                    if mode == 3 {
+                        near.choose(bit);
+                        wide.choose(bit);
+                    }
+                    c0 = c0 * 2 + bit;
                 }
-                nudge(&mut ind[MIX_CTX][ip0], y, known_mask(info0));
-                *q0 = slot_update(*q0, info0, bit, y);
-                for i in 0..NA {
-                    let q = &mut cur[i][node & 15];
-                    let info = count_info(*q);
-                    nudge(&mut ind[i][at[i] as usize & 1023], y, known_mask(info));
-                    *q = slot_update(*q, info, bit, y);
-                }
-                if mbit {
-                    nudge(&mut mx.mm_p[ml], if ebit == bit { 65535 } else { 0 }, !0);
-                }
-                if mode == 3 {
-                    near.choose(bit);
-                    wide.choose(bit);
-                }
-                c0 = c0 * 2 + bit;
+            }
+
+            ch = c0 & 255;
+            if let Some(g) = guess {
+                mx.sure.learn(&g, ch == next);
             }
         }
 
         // ---- update the history ----
-        let mut ch = c0 & 255;
         if DECODE {
             s[pos] = ch as u8;
             if c.bad {
@@ -894,7 +1020,7 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
         }
     }
     (mx.word, mx.prev, mx.prev2) = (word, prev, prev2);
-    (mx.line, mx.line2, mx.mptr, mx.mlen) = (line, line2, mptr, mlen);
+    (mx.line, mx.line2, mx.mptr, mx.mlen, mx.mhist) = (line, line2, mptr, mlen, mhist);
     Ok(())
 }
 
@@ -962,21 +1088,21 @@ mod tests {
     fn roundtrip_all_modes() {
         let mut r = Rng(5);
         let s: Vec<u8> = (0..9000u32).map(|i| if i % 300 < 200 { b"the quick brown fox\n"[i as usize % 20] } else { (i / 9 + r.next() % 3) as u8 }).collect();
-        for full in 0..3 {
+        for (full, skip) in [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)] {
             for par in [0, 1, 2, 20, 16383, pix_par(33, 1), pix_par(96, 2), pix_par(400, 3), PAR_X86, PAR_X86 + 1, PAR_ARM64, PAR_ARM64 + 3] {
                 let mut t = s.clone();
                 let mut c = Rc::encoder();
-                let mut m = Mix::new(s.len(), full, 12).unwrap();
+                let mut m = Mix::new(s.len(), full, 12, skip).unwrap();
                 m.code(&mut c, &mut t, 0, 5000, par).unwrap();
                 let mut fork = m.try_clone().unwrap();
                 fork.code(&mut c, &mut t, 5000, s.len(), 0).unwrap();
                 let out = c.finish();
                 t.fill(0);
                 let mut c = Rc::decoder(&out);
-                let mut m = Mix::new(s.len(), full, 12).unwrap();
+                let mut m = Mix::new(s.len(), full, 12, skip).unwrap();
                 m.code(&mut c, &mut t, 0, 5000, par).unwrap();
                 m.code(&mut c, &mut t, 5000, s.len(), 0).unwrap();
-                assert!(t == s, "full {full} par {par}");
+                assert!(t == s, "full {full} par {par} skip {skip}");
             }
         }
     }

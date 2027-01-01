@@ -141,8 +141,7 @@ ALWAYS_INLINE void code_bytes(Model *m, Rc *c, u8 *s, size_t n, const int mode) 
 void bwt_code(Env *e, Rc *c, u8 *t, size_t n) {
     Model *m = model_new(e);
     if (c->mode == RC_DEC) code_bytes(m, c, t, n, RC_DEC);
-    else if (c->mode == RC_ENC) code_bytes(m, c, t, n, RC_ENC);
-    else code_bytes(m, c, t, n, RC_DRY);
+    else code_bytes(m, c, t, n, RC_ENC);
     sch_free(e, m);
 }
 

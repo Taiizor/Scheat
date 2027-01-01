@@ -16,7 +16,9 @@ pub(crate) const SEG_MONO: u8 = 1;
 pub(crate) const SEG_STEREO: u8 = 2;
 pub(crate) const SEG_PIX8: u8 = 3;
 pub(crate) const SEG_RAW: u8 = 4;
-pub(crate) const SEG_KINDS: usize = 5;
+/// Like [`SEG_RAW`], it has no parameter.
+pub(crate) const SEG_TEXT: u8 = 5;
+pub(crate) const SEG_KINDS: usize = 6;
 
 // ---------- memory ----------
 

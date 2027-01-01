@@ -258,10 +258,11 @@ static u32 sorted_size(Env *e, const Trials *t, int j, u32 n, u8 *s, size_t *len
     u8 *sorted = sch_alloc_raw(e, *len);
     u32 row[BWT_ROWS];
     Rc *c = sch_alloc(e, sizeof *c);
-    rc_start_dry(c);
     bwt_sort(e, s, *len, sorted, row);
+    rc_start_enc(c, e);
     bwt_code(e, c, sorted, *len);
-    return (u32)(c->cost >> 19);
+    rc_finish(c);
+    return (u32)c->out.n;
 }
 static void compare_with_lz(void *ctx, int j) {
     Trials *t = ctx;
@@ -294,9 +295,10 @@ static void compare_with_mix(void *ctx, int j) {
     const u32 *seg;
     const u64 sorted = sorted_size(e, t, j, TRIAL, s, &n, &seg);
     Mix *m = mix_new(e, n, t->full, t->tab_bits, 1);
-    rc_start_dry(c);
+    rc_start_enc(c, e);
     for (size_t i = 0; i < TRIAL; i++) mix_code(m, c, s, i * SEG, min_sz((i + 1) * SEG, n), t->a->par[seg[i]]);
-    r->yes = sorted * 100 <= (c->cost >> 19) * 110;
+    rc_finish(c);
+    r->yes = sorted * 100 <= (u64)c->out.n * 110;
     sch_env_free(e);
 }
 void find_text(Env *e, int threads, Analysis *a, int full, int tab_bits) {

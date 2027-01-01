@@ -269,16 +269,18 @@ impl Arm {
     pub(crate) fn new() -> Arm {
         Arm { w: [0; 4], same: [[0; 2]; 256] }
     }
+    /// The last four bytes were an instruction.
+    #[inline(always)]
+    pub(crate) fn next(&mut self, c4: u32) {
+        self.w.copy_within(0..3, 1);
+        self.w[0] = c4;
+        let same = &mut self.same[(c4 >> 24) as usize];
+        *same = [c4, same[0]];
+    }
     /// `j`: position in the instruction; opcodes come first. Returns the selectors of the
     /// network and of the first probability map.
     #[inline(always)]
-    pub(crate) fn contexts<const FULL: usize>(&mut self, h: &mut [u32; 14], c4: u32, j: u32) -> (u32, u32) {
-        if j == 0 {
-            self.w.copy_within(0..3, 1);
-            self.w[0] = c4;
-            let same = &mut self.same[(c4 >> 24) as usize];
-            *same = [c4, same[0]];
-        }
+    pub(crate) fn contexts<const FULL: usize>(&self, h: &mut [u32; 14], c4: u32, j: u32) -> (u32, u32) {
         let now = if j > 0 { c4 & ((1 << (8 * j)) - 1) } else { 0 }; // this instruction so far
         let (w1, w2, sh) = (self.w[0], self.w[1], 24 - 8 * j);
         let op1 = w1 >> 24;

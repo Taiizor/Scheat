@@ -1,8 +1,11 @@
 //! Per-segment analysis: text, records, pixels, sound or incompressible?
 //! Decides how each 32 KB segment is modelled. Encoder only.
 
+use crate::bwt::*;
 use crate::common::*;
+use crate::lz::*;
 use crate::media::*;
+use crate::mix::*;
 use crate::sampled::*;
 use crate::thread::*;
 
@@ -309,6 +312,95 @@ pub(crate) fn analyse(threads: usize, x: &Analysis) -> Res<(Vec<u8>, Vec<u32>)> 
         }
     }
     Ok((kind, par))
+}
+
+// ---------- sorted text ----------
+
+/// Segments: with less, the mixer needs less space.
+const TEXT_MIN: usize = 64;
+/// Segments.
+const TRIAL: usize = 8;
+
+/// Sorting codes prose and databases ten times as fast as the mixer, and as well if there is
+/// enough of them; program sources, tables and markup need up to a third more space with it.
+/// So each megabyte is first compared with what the fastest level makes of it, which rules out
+/// programs. Then a piece is coded with both; similar neighbours share the answer.
+/// `full`, `tab_bits`: the model they are compared with.
+pub(crate) fn find_text(threads: usize, s: &[u8], kind: &mut [u8], par: &mut [u32], full: usize, tab_bits: u32) -> Res<()> {
+    let seg: Vec<usize> = (0..kind.len()).filter(|&i| kind[i] == SEG_GEN && par[i] <= RECORD_MAX as u32).collect();
+    if seg.len() < TEXT_MIN {
+        return Ok(());
+    }
+    // the middle of a chunk; its size when sorted
+    let middle = |j: usize, n: usize| {
+        let chunk = &seg[j * CHUNK..seg.len().min((j + 1) * CHUNK)];
+        &chunk[(chunk.len() - n) / 2..][..n]
+    };
+    let gather = |seg: &[usize]| seg.iter().flat_map(|i| s[i * SEG..].iter().take(SEG)).copied().collect::<Vec<u8>>();
+    let sorted_size = |s: &[u8]| {
+        let (mut t, _) = bwt_sort(s)?;
+        let mut c = Rc::encoder();
+        bwt_code(&mut c, &mut t)?;
+        Ok(c.finish().len())
+    };
+    // 1. compared with level 1: bytes, and percent
+    let chunks = seg.len().div_ceil(CHUNK);
+    let whole = |j: usize| seg.len() - j * CHUNK >= TRIAL;
+    let first = parallel_map(threads, chunks, |j| {
+        if !whole(j) {
+            return Ok((0, 0)); // the rest at the end
+        }
+        let s = gather(middle(j, TRIAL / 2));
+        let size = sorted_size(&s)?;
+        let mut c = Rc::encoder();
+        lz_encode(&mut c, &s, 1);
+        Ok((size, size * 100 / (c.finish().len() + 1)))
+    });
+    let first = first.into_iter().collect::<Res<Vec<(usize, usize)>>>()?;
+    // 2. who is tested instead of whom?
+    let mut like: Vec<Option<usize>> = Vec::with_capacity(chunks);
+    let mut last: Option<usize> = None;
+    for (j, &(size, ratio)) in first.iter().enumerate() {
+        if !whole(j) {
+            like.push(like.last().copied().flatten());
+            break;
+        }
+        if ratio > 92 {
+            like.push(None);
+            continue;
+        }
+        let near = last.filter(|&l| {
+            let (size0, ratio0) = first[l];
+            ratio <= ratio0 + 5 && ratio0 <= ratio + 5 && size <= size0 / 4 * 5 && size0 <= size / 4 * 5
+        });
+        if near.is_none() {
+            last = Some(j);
+        }
+        like.push(last);
+    }
+    // 3. compared with the mixer
+    let yes = parallel_map(threads, chunks, |j| {
+        if like[j] != Some(j) {
+            return Ok(false);
+        }
+        let seg = middle(j, TRIAL);
+        let mut s = gather(seg);
+        let size = sorted_size(&s)?;
+        let (mut m, mut c) = (Mix::new(s.len(), full, tab_bits, true)?, Rc::encoder());
+        for (k, &i) in seg.iter().enumerate() {
+            let end = ((k + 1) * SEG).min(s.len());
+            m.code(&mut c, &mut s, k * SEG, end, par[i])?;
+        }
+        Ok(size * 100 <= c.finish().len() * 110)
+    });
+    let yes = yes.into_iter().collect::<Res<Vec<bool>>>()?;
+    let text: Vec<usize> = (0..seg.len()).filter(|i| like[i / CHUNK].is_some_and(|l| yes[l])).map(|i| seg[i]).collect();
+    if text.len() >= TEXT_MIN {
+        for i in text {
+            (kind[i], par[i]) = (SEG_TEXT, 0);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

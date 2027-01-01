@@ -3,6 +3,7 @@
 
 use crate::analyse::*;
 use crate::arm64::*;
+use crate::bwt::*;
 use crate::common::*;
 use crate::filters::*;
 use crate::lz::*;
@@ -25,6 +26,8 @@ const F_STORED: u8 = 2;
 const F_LAYERS: u8 = 4;
 /// Has layer 6 or segments of machine code: since 1.3.
 const F_CODE: u8 = 8;
+/// Has sorted text, or a model that skips: since 1.5.
+const F_TEXT: u8 = 16;
 /// Transformed data of one frame.
 const T_MAX: u64 = 1 << 31;
 const SIG_GROUP: usize = 1 << 20;
@@ -50,6 +53,8 @@ const CODEC_LZ: u8 = 0;
 const CODEC_LITE: u8 = 1;
 const CODEC_FULL: u8 = 2;
 const CODEC_MAX: u8 = 3;
+/// Added to the three before it.
+const CODEC_SKIP: u8 = 4;
 
 struct Level {
     codec: u8,
@@ -57,22 +62,24 @@ struct Level {
     tab_bits: u32,
     recompress: bool,
     signals: bool,
+    /// Look for text that is better sorted.
+    text: bool,
     group: usize,
     max_groups: usize,
     frame: usize,
 }
 #[rustfmt::skip]
 static LEVELS: [Level; 10] = [
-    Level { codec: CODEC_LZ,   effort: 0, tab_bits: 0,  recompress: false, signals: false, group: 1 << 30,  max_groups: 1,  frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 1, tab_bits: 0,  recompress: false, signals: false, group: 4 << 20,  max_groups: 64, frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 2, tab_bits: 0,  recompress: true,  signals: false, group: 4 << 20,  max_groups: 64, frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 3, tab_bits: 0,  recompress: true,  signals: true,  group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 4, tab_bits: 0,  recompress: true,  signals: true,  group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
-    Level { codec: CODEC_LZ,   effort: 5, tab_bits: 0,  recompress: true,  signals: true,  group: 16 << 20, max_groups: 64, frame: 256 << 20 },
-    Level { codec: CODEC_LITE, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
-    Level { codec: CODEC_FULL, effort: 0, tab_bits: 18, recompress: true,  signals: true,  group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
-    Level { codec: CODEC_FULL, effort: 0, tab_bits: 19, recompress: true,  signals: true,  group: 4 << 20,  max_groups: 8,  frame: 256 << 20 },
-    Level { codec: CODEC_MAX,  effort: 0, tab_bits: 20, recompress: true,  signals: true,  group: 1 << 30,  max_groups: 1,  frame: 512 << 20 },
+    Level { codec: CODEC_LZ,                effort: 0, tab_bits: 0,  recompress: false, signals: false, text: false, group: 1 << 30,  max_groups: 1,  frame: 64 << 20 },
+    Level { codec: CODEC_LZ,                effort: 1, tab_bits: 0,  recompress: false, signals: false, text: false, group: 4 << 20,  max_groups: 64, frame: 64 << 20 },
+    Level { codec: CODEC_LZ,                effort: 2, tab_bits: 0,  recompress: true,  signals: false, text: false, group: 4 << 20,  max_groups: 64, frame: 64 << 20 },
+    Level { codec: CODEC_LZ,                effort: 3, tab_bits: 0,  recompress: true,  signals: true,  text: false, group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
+    Level { codec: CODEC_LZ,                effort: 4, tab_bits: 0,  recompress: true,  signals: true,  text: false, group: 8 << 20,  max_groups: 64, frame: 64 << 20 },
+    Level { codec: CODEC_LZ,                effort: 5, tab_bits: 0,  recompress: true,  signals: true,  text: false, group: 16 << 20, max_groups: 64, frame: 256 << 20 },
+    Level { codec: CODEC_SKIP | CODEC_LITE, effort: 0, tab_bits: 18, recompress: true,  signals: true,  text: true,  group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
+    Level { codec: CODEC_SKIP | CODEC_FULL, effort: 0, tab_bits: 18, recompress: true,  signals: true,  text: false, group: 1 << 19,  max_groups: 32, frame: 256 << 20 },
+    Level { codec: CODEC_SKIP | CODEC_FULL, effort: 0, tab_bits: 19, recompress: true,  signals: true,  text: false, group: 4 << 20,  max_groups: 8,  frame: 256 << 20 },
+    Level { codec: CODEC_SKIP | CODEC_MAX, effort: 0, tab_bits: 20, recompress: true,  signals: true,  text: false, group: 1 << 30,  max_groups: 1,  frame: 512 << 20 },
 ];
 pub(crate) fn default_frame_size(level: u8) -> usize {
     LEVELS[level.min(9) as usize].frame
@@ -85,6 +92,12 @@ struct Job {
     /// Part of the list of this kind.
     seg: Range<usize>,
     bytes: usize,
+}
+/// Sorted text: a part of the list, `bytes` long, whose sections are the jobs from `job` on.
+struct Block {
+    seg: Range<usize>,
+    bytes: usize,
+    job: usize,
 }
 /// How the transformed data is coded.
 struct Plan {
@@ -101,6 +114,8 @@ struct Plan {
     /// Segments coded before the groups fork.
     warm: usize,
     job: Vec<Job>,
+    /// The groups of sorted text.
+    block: Vec<Block>,
     model_bytes: usize,
 }
 /// The transformed data, shared by all jobs.
@@ -111,7 +126,7 @@ enum Data<'a> {
 
 /// Parameter of the segment that continues the same recording.
 fn next_par(kind: u8, par: u32) -> u32 {
-    if kind == SEG_PIX8 || kind == SEG_GEN {
+    if kind != SEG_MONO && kind != SEG_STEREO {
         return par;
     }
     let frame = frame_bytes(kind, par);
@@ -133,6 +148,7 @@ impl Plan {
             groups: [0; SEG_KINDS],
             warm: 0,
             job: Vec::new(),
+            block: Vec::new(),
             model_bytes: 0,
         };
         for i in 0..p.kind.len() {
@@ -155,12 +171,23 @@ impl Plan {
         let bytes = self.list[kind as usize][seg.clone()].iter().map(|&i| self.segment(i).len()).sum();
         self.job.push(Job { kind, seg, bytes });
     }
-    /// Order: warm-up, signals, general groups. Everything but the general groups can
+    /// Order: warm-up, sorted text, signals, general groups. Everything but the general groups can
     /// start at once; returns how many jobs that are.
     fn make_jobs(&mut self) -> usize {
         let mut first = 0;
         if self.warm > 0 {
             self.add_job(SEG_GEN, 0..self.warm);
+        }
+        let (all, blocks) = (self.list[SEG_TEXT as usize].len(), self.groups[SEG_TEXT as usize]);
+        for b in 0..blocks {
+            let seg = all * b / blocks..all * (b + 1) / blocks;
+            let (count, job) = (seg.len(), self.job.len());
+            let sections = count.div_ceil(SECTION);
+            for i in 0..sections {
+                self.add_job(SEG_TEXT, seg.start + count * i / sections..seg.start + count * (i + 1) / sections);
+            }
+            let bytes = self.job[job..].iter().map(|j| j.bytes).sum();
+            self.block.push(Block { seg, bytes, job });
         }
         for k in (SEG_GEN..SEG_RAW).rev() {
             let w = if k == SEG_GEN { self.warm } else { 0 };
@@ -180,14 +207,19 @@ impl Plan {
     /// decoding (coding the segments; undoing the layers). `scratch`: extra memory for
     /// rebuilding the most demanding stream.
     fn memory_mib(&self, content: u64, layers: &[Layer], scratch: u64) -> u64 {
-        let mut m = if layers.is_empty() { 0 } else { self.n as u64 };
+        let mut coding = 0;
         if self.groups[0] > 0 {
             let model = match self.codec {
                 CODEC_LZ => LZ_MEMORY,
-                _ => mix_memory(self.model_bytes, (self.codec - CODEC_LITE) as usize, self.tab_bits),
+                _ => mix_memory(self.model_bytes, (self.codec & 3) as usize - 1, self.tab_bits, self.codec & CODEC_SKIP != 0),
             };
-            m += self.bytes[0] as u64 / self.groups[0] as u64 + if self.warm > 0 { 2 * model } else { model };
+            coding = self.bytes[0] as u64 / self.groups[0] as u64 + if self.warm > 0 { 2 * model } else { model };
         }
+        let text = SEG_TEXT as usize;
+        if self.groups[text] > 0 {
+            coding = coding.max(bwt_memory((self.bytes[text] / self.groups[text] + SEG) as u64));
+        }
+        let m = coding + if layers.is_empty() { 0 } else { self.n as u64 };
         let stage = (0..layers.len()).map(|i| layer_memory(layers, i, self.n)).max().unwrap_or(0);
         (content + m.max(stage + scratch)).div_ceil(1 << 20)
     }
@@ -205,8 +237,9 @@ impl Plan {
         }
     }
     /// Runs job `n`. Encoding: returns the coded data. Decoding: `input` is the coded
-    /// data, and the result goes to `data`. The warm-up leaves its model in `model`.
-    fn run_job(&self, n: usize, data: &Data, input: Option<&[u8]>, model: &OnceLock<Mix>) -> Res<Vec<u8>> {
+    /// data, and the result goes to `data`. The warm-up leaves its model in `model`. `text`:
+    /// for every block, where its decoder starts, and when encoding, the block after sorting.
+    fn run_job(&self, n: usize, data: &Data, input: Option<&[u8]>, model: &OnceLock<Mix>, text: &[OnceLock<(Vec<u8>, [u32; ROWS])>]) -> Res<Vec<u8>> {
         let job = &self.job[n];
         let seg = &self.list[job.kind as usize][job.seg.clone()];
         let mut c = match input {
@@ -219,7 +252,7 @@ impl Plan {
         if fork {
             self.gather(data, &self.list[0][..self.warm], &mut s);
         }
-        if !c.decoding() {
+        if !c.decoding() && job.kind != SEG_TEXT {
             self.gather(data, seg, &mut s[pre..]);
         }
         // neighbours that continue each other are coded in one go: pixel rows go on
@@ -231,7 +264,18 @@ impl Plan {
                 (a, (pre + k * SEG).min(pre + job.bytes), self.par[part[0] as usize])
             })
         };
-        if job.kind != SEG_GEN {
+        if job.kind == SEG_TEXT {
+            let Some((b, block)) = self.block.iter().enumerate().rfind(|(_, b)| b.job <= n) else { unreachable!() };
+            if let (Some((t, row)), false) = (text[b].get(), c.decoding()) {
+                s.copy_from_slice(&t[(job.seg.start - block.seg.start) * SEG..][..job.bytes]);
+                if n == block.job {
+                    row.iter().for_each(|&r| _ = c.bits(32, r));
+                }
+            } else if n == block.job {
+                let _ = text[b].set((Vec::new(), std::array::from_fn(|_| c.bits(32, 0))));
+            }
+            bwt_code(&mut c, &mut s)?;
+        } else if job.kind != SEG_GEN {
             let mut g = Sig::new();
             for (a, end, par) in stretches() {
                 g.code(&mut c, &mut s, a, end, job.kind, par, false)?;
@@ -244,7 +288,7 @@ impl Plan {
         } else {
             let mut m = match model.get() {
                 Some(m) if fork => m.try_clone()?,
-                _ => Mix::new(self.model_bytes, (self.codec - CODEC_LITE) as usize, self.tab_bits)?,
+                _ => Mix::new(self.model_bytes, (self.codec & 3) as usize - 1, self.tab_bits, self.codec & CODEC_SKIP != 0)?,
             };
             for (a, end, par) in stretches() {
                 m.code(&mut c, &mut s, a, end, par)?;
@@ -264,14 +308,30 @@ impl Plan {
     /// `first`: see [`Plan::make_jobs`]. `input`: the streams to decode, if decoding.
     fn run_jobs(&self, threads: usize, first: usize, data: &Data, input: &[&[u8]]) -> Res<Vec<Vec<u8>>> {
         let model = OnceLock::new();
+        let text: Vec<OnceLock<(Vec<u8>, [u32; ROWS])>> = self.block.iter().map(|_| OnceLock::new()).collect();
+        if let Data::Encode(t) = data {
+            let sorted = parallel_map(threads, text.len(), |b| {
+                let mut s = zeroed(self.block[b].bytes)?;
+                self.gather(&Data::Encode(t), &self.list[SEG_TEXT as usize][self.block[b].seg.clone()], &mut s);
+                bwt_sort(&s)
+            });
+            for (to, sorted) in text.iter().zip(sorted) {
+                let _ = to.set(sorted?);
+            }
+        }
         let run = |range: Range<usize>| {
             let results = parallel_map(threads, range.len(), |i| {
                 let n = range.start + i;
-                self.run_job(n, data, input.get(n).copied(), &model)
+                self.run_job(n, data, input.get(n).copied(), &model, &text)
             });
             results.into_iter().collect::<Res<Vec<_>>>()
         };
         let mut out = run(0..first)?;
+        for (block, text) in self.block.iter().zip(&text) {
+            if let (Data::Decode(t), Some((_, row))) = (data, text.get()) {
+                bwt_restore(threads, &mut lock(t), &self.list[SEG_TEXT as usize][block.seg.clone()], block.bytes, row)?;
+            }
+        }
         out.extend(run(first..self.job.len())?);
         Ok(out)
     }
@@ -331,7 +391,7 @@ impl Header {
             return Err(Error::Corrupt);
         }
         let (level, flags) = (b[4] & 15, b[5]);
-        if flags & !(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE) != 0 {
+        if flags & !(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE | F_TEXT) != 0 {
             return Err(Error::Version); // features we do not know
         }
         let [content, body, memory] = v;
@@ -430,7 +490,10 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
 
     // 2. how is each segment modelled?
     let mixing = l.codec != CODEC_LZ;
-    let (kind, par) = analyse(threads, &Analysis { s: cur, hints: &hints, mixing, signals: l.signals })?;
+    let (mut kind, mut par) = analyse(threads, &Analysis { s: cur, hints: &hints, mixing, signals: l.signals })?;
+    if l.text {
+        find_text(threads, cur, &mut kind, &mut par, (l.codec & 3) as usize - 1, l.tab_bits)?;
+    }
     let mut p = Plan::new(cur.len(), kind, par);
     (p.codec, p.effort, p.tab_bits) = (l.codec, l.effort, l.tab_bits);
 
@@ -449,6 +512,7 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     for k in SEG_MONO as usize..SEG_RAW as usize {
         p.groups[k] = if p.list[k].is_empty() { 0 } else { (p.bytes[k] / SIG_GROUP).clamp(1, MAX_GROUPS) };
     }
+    p.groups[SEG_TEXT as usize] = p.list[SEG_TEXT as usize].len().div_ceil(BLOCK);
     let first = p.make_jobs();
     let coded = p.run_jobs(threads, first, &Data::Encode(cur), &[])?;
 
@@ -466,7 +530,7 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     for run in all.chunk_by(|&i, &k| p.kind[i as usize] == p.kind[k as usize] && p.continues(i, k)) {
         let kind = p.kind[run[0] as usize];
         put_varint(&mut b, (run.len() as u64 - 1) << 3 | kind as u64);
-        if kind != SEG_RAW {
+        if kind < SEG_RAW {
             put_varint(&mut b, p.par[run[0] as usize] as u64);
         }
     }
@@ -474,7 +538,7 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
         b.push(p.codec << 5 | p.tab_bits as u8);
         put_varint(&mut b, p.warm as u64);
     }
-    for k in 0..SEG_RAW as usize {
+    for k in (0..SEG_KINDS).filter(|&k| k != SEG_RAW as usize) {
         if !p.list[k].is_empty() {
             put_varint(&mut b, p.groups[k] as u64);
         }
@@ -495,6 +559,9 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     }
     if layers.iter().any(|l| l.id == LAYER_ARM64) || p.kind.iter().zip(&p.par).any(|(&k, &p)| k == SEG_GEN && p >= PAR_CODE) {
         flags |= F_CODE;
+    }
+    if !p.block.is_empty() || (count > 0 && p.codec & CODEC_SKIP != 0) {
+        flags |= F_TEXT;
     }
     Header { level, flags, content: n as u64, body: total as u64, memory }.put(&mut out);
     out.extend(b);
@@ -552,11 +619,11 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
     while kind.len() < nseg {
         let v = r.varint()?;
         let (count, k) = ((v >> 3) + 1, (v & 7) as u8);
-        if k as usize >= SEG_KINDS || count > (nseg - kind.len()) as u64 {
+        if k as usize >= SEG_KINDS || count > (nseg - kind.len()) as u64 || (k == SEG_TEXT && h.flags & F_TEXT == 0) {
             return BAD;
         }
         let mut q = 0;
-        if k != SEG_RAW {
+        if k < SEG_RAW {
             q = u32::try_from(r.varint()?).map_err(|_| Fail::Corrupt)?;
             let ok = match k {
                 SEG_GEN if q >= PAR_CODE => h.flags & F_CODE != 0 && code_par_ok(q),
@@ -580,17 +647,18 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
         (p.codec, p.tab_bits) = (v >> 5, v as u32 & 31);
         let w = r.varint()?;
         let lz = p.codec == CODEC_LZ;
-        if p.codec > CODEC_MAX || p.tab_bits > TAB_BITS_MAX || (!lz && p.tab_bits < 10) || w > count as u64 || (lz && w != 0) {
+        let known = p.codec <= CODEC_MAX || (p.codec > CODEC_SKIP && h.flags & F_TEXT != 0);
+        if !known || p.tab_bits > TAB_BITS_MAX || (!lz && p.tab_bits < 10) || w > count as u64 || (lz && w != 0) {
             return BAD;
         }
         p.warm = w as usize;
     }
-    for k in 0..SEG_RAW as usize {
+    for k in (0..SEG_KINDS).filter(|&k| k != SEG_RAW as usize) {
         let count = p.list[k].len();
         if count > 0 {
             let g = r.varint()?;
             let warm = if k == 0 { p.warm } else { 0 };
-            if g == 0 || g > MAX_GROUPS as u64 || g as usize + warm > count {
+            if g == 0 || g > MAX_GROUPS as u64 || g as usize + warm > count || (k == SEG_TEXT as usize && count > g as usize * BLOCK) {
                 return BAD;
             }
             p.groups[k] = g as usize;

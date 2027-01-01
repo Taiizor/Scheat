@@ -17,6 +17,22 @@ pub fn load(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// A sample of the manifest. "generated" is enough text to be sorted, in two sections.
+pub fn sample(dir: &Path, name: &str) -> Vec<u8> {
+    if name != "generated" {
+        return load(&dir.join("samples").join(name));
+    }
+    let text = load(&dir.join("samples/english.txt"));
+    let (mut out, mut x) = (Vec::new(), 1u32);
+    while out.len() < 4300000 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345);
+        let at = (x >> 8) as usize % (text.len() - 64);
+        out.extend_from_slice(&text[at..at + 4 + (x >> 27) as usize]);
+    }
+    out.truncate(4300000);
+    out
+}
+
 /// One line of the manifest.
 pub struct Vector {
     pub name: String,

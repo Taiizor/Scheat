@@ -208,8 +208,8 @@ u64 sch_xxh64(const u8 *b, size_t n, u64 seed) {
 /* ---------- numeric tables ----------
  * exp and ln are built from + - * / only, so that every platform and every
  * port computes the same table entries. */
-i16 sch_stretch[4096];
-u16 sch_squash[3074];
+i16 sch_stretch[4098];
+u16 sch_squash[3076];
 u32 sch_cost[4096];
 
 static double det_exp(double x) {

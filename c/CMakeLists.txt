@@ -24,7 +24,7 @@ find_package(Threads REQUIRED)
 
 add_library(scheat
   src/analyse.c src/arm64.c src/common.c src/deflate.c src/filters.c src/frame.c src/gif.c src/jpeg.c
-  src/lz.c src/media.c src/mix.c src/recompress.c src/sampled.c src/split.c src/thread.c)
+  src/lz.c src/media.c src/mix.c src/mix_avx2.c src/recompress.c src/sampled.c src/split.c src/thread.c)
 add_library(Scheat::scheat ALIAS scheat)
 target_include_directories(scheat PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                                          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -39,6 +39,9 @@ endif()
 if(MSVC)
   target_compile_options(scheat PRIVATE /W4 /fp:precise /wd4244 /wd4267 /wd4146 /wd4127 /wd4611 /wd4324)
   target_compile_definitions(scheat PRIVATE _CRT_SECURE_NO_WARNINGS)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+    set_source_files_properties(src/mix_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2) # only used where the processor has it
+  endif()
 else()
   target_compile_options(scheat PRIVATE -Wall -Wextra -Wshadow -ffp-contract=off)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$" OR (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 4))

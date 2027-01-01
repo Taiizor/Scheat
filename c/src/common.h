@@ -122,8 +122,8 @@ void sch_parallel(int threads, int count, void (*fn)(void *ctx, int i), void *ct
 /* ---------- numeric tables (tables.c) ----------
  * Probabilities are 16 bit, P(bit = 1). The logistic domain ("stretch") is
  * ln(p / (1 - p)): 8 fraction bits for model inputs, 14 for mixer output. */
-extern i16 sch_stretch[4096];
-extern u16 sch_squash[3074];
+extern i16 sch_stretch[4098];
+extern u16 sch_squash[3076];
 extern u32 sch_cost[4096];        /* -log2(p) in 1/65536 bit */
 void sch_tables_init(void);
 static inline int stretch16(u32 p16) { return sch_stretch[p16 >> 4]; }
@@ -157,7 +157,7 @@ u32 rc_next32(Rc *c);
 void rc_flush32(Rc *c);
 
 static inline u32 rc_cost(u32 p1, int bit) { /* cost of coding `bit`, 1/65536 bit */
-    const u32 q = (bit ? p1 : 65536 - p1) >> 4;
+    const u32 no = (u32)bit - 1, q = ((p1 ^ no) - no + (no & 65536)) >> 4;     /* (bit ? p1 : 65536 - p1) >> 4 */
     return sch_cost[q > 4095 ? 4095 : q];
 }
 /* `mode` is a parameter so that hot loops can fix it at compile time */
@@ -177,6 +177,24 @@ ALWAYS_INLINE int rc_bit_m(Rc *c, u32 p1, int bit, const int mode) { /* p1 = P(b
         c->range -= bound;
         if (UNLIKELY(c->low < bound)) rc_carry(c);
     }
+    if (UNLIKELY(c->range < (1ull << 32))) rc_flush32(c);
+    return bit;
+}
+/* The same without branches that depend on the bit: for models whose bits are hard to guess */
+static inline int rc_bit_even(Rc *c, u32 p1, int bit) {
+    if (c->mode == RC_DRY) { c->cost += rc_cost(p1, bit); return bit; }
+    const u64 bound = (c->range >> 16) * p1, rest = c->range - bound;
+    if (c->mode == RC_DEC) {
+        const u64 zero = (u64)(c->code < bound) - 1;        /* all ones if the bit is 0 */
+        c->code -= bound & zero;
+        c->range = bound ^ ((bound ^ rest) & zero);
+        if (UNLIKELY(c->range < (1ull << 32))) { c->range <<= 32; c->code = c->code << 32 | rc_next32(c); }
+        return (int)(zero + 1);
+    }
+    const u64 zero = (u64)bit - 1, more = bound & zero;
+    c->low += more;
+    c->range = bound ^ ((bound ^ rest) & zero);
+    if (UNLIKELY(c->low < more)) rc_carry(c);
     if (UNLIKELY(c->range < (1ull << 32))) rc_flush32(c);
     return bit;
 }

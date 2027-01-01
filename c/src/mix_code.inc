@@ -1,22 +1,24 @@
 /* Body of the coding loop. Included by mix.c once per context set (MIX_FULL: 0, 1, 2)
  * and instruction set; the instruction set never changes the result. */
+/* Mixer inputs: two per context, two for order 0, match, bias; in groups of eight like the vectors */
 #if MIX_FULL == 2
-#define LANES 32                /* 14 + 14 contexts, order 0, match, bias */
-#define LANE1(i) (i)
-#define LANE2(i) ((i) + 14)
-#define LANE_O0 28
+#define LANES 32                /* 14 contexts */
+#define LANE1(i) ((i) < 8 ? (i) : (i) + 8)
+#define LANE2(i) ((i) < 8 ? (i) + 8 : (i) + 16)
+#define LANE_O0 22
 #elif MIX_FULL
-#define LANES 24                /* mixer inputs: 10 + 10 contexts, order 0, match, bias */
-#define LANE1(i) ((i) < 8 ? (i) : (i) + 12)
-#define LANE2(i) ((i) < 8 ? (i) + 8 : (i) + 14)
-#define LANE_O0 16
+#define LANES 24                /* 9 or 10 */
+#define LANE1(i) ((i) < 8 ? (i) : (i) + 8)
+#define LANE2(i) ((i) < 8 ? (i) + 8 : (i) + 12)
+#define LANE_O0 18
 #else
-#define LANES 16                /* 6 + 6 contexts, order 0, match, bias */
+#define LANES 16                /* 6 */
 #define LANE1(i) (i)
-#define LANE2(i) ((i) + 6)
-#define LANE_O0 12
+#define LANE2(i) ((i) + 8)
+#define LANE_O0 6
 #endif
-MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
+#define LANE_O0B (LANES == 24 ? 22 : LANE_O0 + 8)
+MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
     const u32 mask = m->tab_mask, row = par & 16383;
     const size_t bpp = par < PAR_CODE ? PIX_BPP[par >> 14] : 0;
     const int mode = par >= PAR_CODE ? 4 : bpp ? 3 : par < 2 ? (int)par : 2; /* text, binary, records, pixels, code */
@@ -24,7 +26,7 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
     enum { full = MIX_FULL };
     const int na = full == 2 ? 14 : !full ? 6 : mode ? 10 : 9;      /* active contexts */
     const int nord = full ? (mode || full == 2 ? 6 : 5) : mode == 2 ? 2 : mode == 3 ? 6 : 4; /* plain orders come first */
-    u16 (*ind)[256][4] = m->ind[set];
+    u32 (*ind)[256][4] = m->ind[set];
     size_t off[24];
     const int noff = bpp ? pix_offsets(off, row, bpp) : 0;
     const size_t lim = a;                                   /* pixels: start of the image */
@@ -39,12 +41,37 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
     Arm arm;
     if (mode == 4) memset(&arm, 0, sizeof arm);
 
+#if MIX_AVX2
+#if MIX_FULL
+#define VECS 2
+#define COUNT(k) ((k) ? MIX_FULL == 2 ? 7 : 3 : 8)          /* lanes in use, with order 0 */
+#define CONTEXTS(k) ((k) ? MIX_FULL == 2 ? 6 : 2 : 8)       /* and without */
+#else
+#define VECS 1
+#define COUNT(k) 7
+#define CONTEXTS(k) 6
+#endif
+    const __m256i zero = _mm256_setzero_si256(), low = _mm256_set1_epi32(0xffff), lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    u32 *const slots = (u32 *)(void *)m->tab[0];            /* a bucket: the tag, then 15 slots; at the end, order 0 */
+    u32 *const maps = &ind[0][0][0];
+    const int per_ctx = (int)(mask + 1) * 16, order0_at = (int)((u32 *)(void *)m->order0 - slots), orders = (1 << nord) - 1;
+    __m256i tab_at[VECS], map_at[VECS], live[VECS], ours[VECS];         /* where the table and the map of a context begin; lanes in use */
+    const __m256i order0_lane = _mm256_cmpeq_epi32(lane, _mm256_set1_epi32(MIX_FULL == 1 ? 2 : 6));
+    for (int k = 0; k < VECS; k++) {
+        const __m256i i = _mm256_add_epi32(lane, _mm256_set1_epi32(8 * k)), order0 = k == VECS - 1 ? order0_lane : zero;
+        ours[k] = _mm256_cmpgt_epi32(_mm256_set1_epi32(na), i);
+        live[k] = _mm256_or_si256(ours[k], order0);
+        /* lanes that are not used read, but do not write, the two buckets behind order 0 */
+        tab_at[k] = _mm256_blendv_epi8(_mm256_set1_epi32(order0_at + 18 * 16), _mm256_blendv_epi8(_mm256_mullo_epi32(i, _mm256_set1_epi32(per_ctx)), _mm256_set1_epi32(order0_at), order0), live[k]);
+        map_at[k] = _mm256_and_si256(_mm256_slli_epi32(_mm256_blendv_epi8(i, _mm256_set1_epi32(MIX_CTX), order0), 10), live[k]);
+    }
+#endif
     for (size_t pos = a; pos < end; pos++) {
         /* ---- contexts for this byte ---- */
         const u32 c4 = (u32)c8, c1 = c4 & 255;
         const u32 mh = (u32)((c8 & 0xffffffffffffull) * 0x9E3779B97F4A7C15ull >> m->mm_shift);
         PREFETCH(&m->mm[mh]);
-        u32 h[MIX_CTX], col = 0, near1 = c1;
+        u32 h[16] = { 0 }, col = 0, near1 = c1;
 #define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n) & 63)) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
         if (mode == 0) {
             const u32 wh = word * 0x2F0B4C47u;
@@ -220,10 +247,14 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
         const u32 o3 = (c4 & 0xffffff) * 0x9E3779B1u >> 16;
 #endif
         const u32 o1 = mode == 3 ? col : near1;
-        Bucket *cur[MIX_CTX];
         u32 c0 = 1;
         const int byte = c->mode == RC_DEC ? 0 : s[pos];
 
+        i32 agrees = mlen > 0 ? -1 : 0, pm = m->mm_p[ml];   /* does the predicted byte agree so far? How sure is that? */
+#if MIX_AVX2
+#include "mix_avx2.inc"
+#else
+        Bucket *cur[MIX_CTX];
         for (int b = 7; b >= 0; b--) {
             i32 *row1 = m->apm1[c0 | o1 << 8];
             PREFETCH(row1 + 4);
@@ -244,30 +275,31 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
 
             /* 1. every context predicts */
             Slot *sl[MIX_CTX];
-            u16 *ip[MIX_CTX];
+            u32 *ip[MIX_CTX];
             i32 in[LANES] = { 0 };
             int seen = 0;
             for (int i = 0; i < na; i++) {
                 Slot *q = sl[i] = &cur[i]->s[node];
-                ip[i] = &ind[i][q->hist][count_class[q->n]];
-                in[LANE1(i)] = stretch16(q->p) * confidence[q->n] >> 2;
-                in[LANE2(i)] = q->n ? stretch16(*ip[i]) : 0;
+                const int n = q->n;
+                ip[i] = &ind[i][q->hist][mix_class[n]];
+                in[LANE1(i)] = stretch16(q->p) * mix_confidence[n] >> 2;
+                in[LANE2(i)] = (i32)*ip[i] >> 16 & -(n != 0);
             }
-            for (int i = 0; i < nord; i++) seen = sl[i]->n ? i + 1 : seen;
-            const int mbit = expect && expect >> (b + 1) == c0 ? (int)(expect >> b) & 1 : -1;
-            const int ms = mbit < 0 ? 0 : mq;
-            Slot *q0 = &m->order0[c0];
-            u16 *ip0 = &ind[MIX_CTX][q0->hist][count_class[q0->n]];
+            for (int i = 0; i < nord; i++) seen |= (sl[i]->n != 0) << i;
+            seen = mix_bits_used[seen];
+            const int mbit = (int)(expect >> b) & 1, ms = mq & agrees;
+            Slot *q0 = &m->order0[b >= 4 ? 0 : (c0 >> (3 - b)) - 15].s[node];
+            u32 *ip0 = &ind[MIX_CTX][q0->hist][mix_class[q0->n]];
             if (mode == 3) {
                 const int v = (int)(c0 << (b + 1) & 255);
                 in[LANE_O0] = stretch16(logistic_bit(v, 1 << b, pd32, slope));
-                in[LANE_O0 + 1] = stretch16(logistic_bit(v, 1 << b, pd32, slope * 2 / 5));
+                in[LANE_O0B] = stretch16(logistic_bit(v, 1 << b, pd32, slope * 2 / 5));
             } else {
-                in[LANE_O0] = stretch16(q0->p) * confidence[q0->n] >> 2;
-                in[LANE_O0 + 1] = q0->n ? stretch16(*ip0) : 0;
+                in[LANE_O0] = stretch16(q0->p) * mix_confidence[q0->n] >> 2;
+                in[LANE_O0B] = q0->n ? (i32)*ip0 >> 16 : 0;
             }
-            in[LANE_O0 + 2] = mbit < 0 ? 0 : mbit ? stretch16(m->mm_p[ml]) : -stretch16(m->mm_p[ml]);
-            in[LANE_O0 + 3] = 77;
+            in[LANE_O0 + 1] = ((stretch16((u32)pm) ^ (mbit - 1)) - (mbit - 1)) & agrees;
+            in[LANES - 1] = 77;
 
             /* 2. a small gated network combines them */
             i32 *wa = m->w_c0[set][c0], *wc = m->w_state[set][seen * 32 + ms * 8 + b];
@@ -294,7 +326,7 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
             p = p < 1 ? 1 : p > 65535 ? 65535 : p;
 
             /* 3. code the bit */
-            const int bit = rc_bit(c, (u32)p, byte >> b & 1);
+            const int bit = rc_bit_even(c, (u32)p, byte >> b & 1);
 
             /* 4. learn from it */
             const i32 y = bit ? 65535 : 0;
@@ -310,14 +342,18 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
             *a2 += ((bit << 22) - *a2) >> 6;
 #endif
             for (int i = 0; i < na; i++) {
-                if (sl[i]->n) *ip[i] = (u16)(*ip[i] + ((y - *ip[i]) >> 7));
+                map_update(ip[i], y, sl[i]->n);
                 slot_update(sl[i], bit);
             }
-            if (q0->n) *ip0 = (u16)(*ip0 + ((y - *ip0) >> 7));
+            map_update(ip0, y, q0->n);
             slot_update(q0, bit);
-            if (mbit >= 0) m->mm_p[ml] = (u16)(m->mm_p[ml] + (((mbit == bit ? 65535 : 0) - m->mm_p[ml]) >> 7));
+            const i32 right = -(mbit == bit);
+            pm += (((right & 65535) - pm) >> 7) & agrees;
+            agrees &= right;
             c0 = c0 * 2 + (u32)bit;
         }
+#endif
+        m->mm_p[ml] = (u16)pm;
 
         /* ---- update the history ---- */
         u32 ch = c0 & 255;
@@ -327,11 +363,12 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
             m->ierr[pos & (PIX_ERR - 1)] = (u16)(d < 0 ? -d : d);
             rls_update(ir, ch - pd);
         }
-        if (mode == 4 && !(par & 4)) x86_next(&x86, (u32)c8 >> 8 & 255, c1, ch, par & 1, x86_one, x86_two, x86_address);
+        if (mode == 4 && !(par & 4)) x86_next(&x86, (u32)c8 >> 8 & 255, c1, ch, par & 1, mix_one, mix_two, mix_address);
         c8 = c8 << 8 | ch;
-        if (ch >= 'A' && ch <= 'Z') ch += 32;
-        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128) word = (word + ch + 1) * 0x2C9277B5u;
-        else if (word) { prev2 = prev; prev = word; word = 0; }
+        const u32 letter = mix_letters[ch], ends = (u32)0 - (u32)(!letter && word);     /* without branches */
+        prev2 ^= (prev2 ^ prev) & ends;
+        prev ^= (prev ^ word) & ends;
+        word = (word + letter + 1) * 0x2C9277B5u & ((u32)0 - (u32)(letter != 0));
         if (ch == 10) { line2 = line; line = pos + 1; }
     }
     m->word = word;
@@ -346,6 +383,11 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
 #undef LANE1
 #undef LANE2
 #undef LANE_O0
+#undef LANE_O0B
 #undef MIX_FULL
 #undef MIX_NAME
-#undef MIX_TARGET
+#undef MIX_SCOPE
+#undef MIX_AVX2
+#undef VECS
+#undef COUNT
+#undef CONTEXTS

@@ -3,6 +3,7 @@
  * addresses absolute and moves them out of the code into three streams: calls, jumps, data. The code
  * without them repeats far better, and so do the addresses among themselves.
  * Copyright (c) 2026 Taiizor. MIT License. */
+#include "code.h"
 #include "layers.h"
 
 #define BLOCK 4096u                                 /* code is recognised, and described, in blocks */
@@ -10,16 +11,6 @@
 enum { CALLS, JUMPS, DATA, STREAMS };
 #define CONTEXTS (258 + 256)
 
-/* Opcodes that are often followed by a ModRM byte and an address. 1: one-byte opcodes, 2: after 0x0f */
-static void opcodes(u8 op[256]) {
-    static const u8 one[] = { 0x03, 0x0b, 0x23, 0x2b, 0x33, 0x38, 0x39, 0x3a, 0x3b, 0x63, 0x80, 0x81, 0x83, 0x85, 0x88, 0x89,
-                              0x8a, 0x8b, 0x8d, 0xc6, 0xc7, 0xf6, 0xff };
-    static const u8 two[] = { 0x10, 0x11, 0x12, 0x16, 0x28, 0x29, 0x2e, 0x2f, 0x54, 0x57, 0x58, 0x59, 0x5c, 0x5e, 0x6e, 0x6f,
-                              0x7f, 0xaf, 0xb1, 0xb6, 0xb7, 0xbe, 0xbf, 0xc1, 0xef };
-    memset(op, 0, 256);
-    for (size_t i = 0; i < sizeof one; i++) op[one[i]] |= 1;
-    for (size_t i = 0; i < sizeof two; i++) op[two[i]] |= 2;
-}
 /* May an address follow the byte x, which comes after q and p? Returns its stream or -1 */
 static int follows(const u8 op[256], unsigned q, unsigned p, unsigned x, int x64, int *ctx) {
     if (x == 0xe8) { *ctx = (int)p; return CALLS; }
@@ -85,7 +76,7 @@ int split_forward(Env *e, int threads, const u8 *b, size_t n, Buf *out, Buf *sid
     const size_t blocks = (n + BLOCK - 1) / BLOCK;
     if (n < BLOCK) return 0;
     u8 op[256], *kind = find_code(e, threads, b, n, h, blocks);
-    opcodes(op);
+    address_opcodes(op);
     Rc *c = sch_alloc(e, sizeof *c);
     rc_start_enc(c, e);
     Prob *flag = sch_alloc(e, CONTEXTS * sizeof *flag);
@@ -94,6 +85,7 @@ int split_forward(Env *e, int threads, const u8 *b, size_t n, Buf *out, Buf *sid
     for (int s = 0; s < STREAMS; s++) adr[s] = (Buf){ NULL, 0, 0, 0, e };
     Edit *ed = NULL;
     size_t ne = 0, cap = 0, done = 0, o = 0;
+    Hints found = { NULL, 0, 0 };
     buf_need(out, n + STREAMS + 1);
     u8 *t = out->b;
     for (size_t k = 0; k < blocks;) {
@@ -130,6 +122,7 @@ int split_forward(Env *e, int threads, const u8 *b, size_t n, Buf *out, Buf *sid
         buf_varint(&list, (u64)(k - first) << 1 | (u64)x64);
         if (ne == cap) ed = sch_grow(e, ed, (cap = cap * 2 + 64) * sizeof *ed);
         ed[ne++] = (Edit){ a, end - a, o - before };
+        hint_add(e, &found, before, o, SEG_GEN, PAR_X86 + (u32)x64);
         done = end;
     }
     sch_free(e, kind);
@@ -150,10 +143,13 @@ int split_forward(Env *e, int threads, const u8 *b, size_t n, Buf *out, Buf *sid
         buf_put(side, c->out.b, c->out.n);
         out->n = o;
         hints_remap(h, ed, ne);
+        for (size_t i = 0; i < found.n; i++) hint_add(e, h, found.h[i].a, found.h[i].end, found.h[i].kind, found.h[i].par);
+        hints_sort(h);
     } else { sch_free(e, out->b); memset(out, 0, sizeof *out); }
     for (int s = 0; s < STREAMS; s++) sch_free(e, adr[s].b);
     sch_free(e, list.b);
     sch_free(e, ed);
+    sch_free(e, found.h);
     sch_free(e, c->out.b);
     sch_free(e, c);
     return worth;
@@ -177,7 +173,7 @@ void split_inverse(Env *e, const u8 *t, size_t n, const u8 *side, size_t sn, u8 
     for (int s = 0; s < STREAMS; s++) { adr[s] += code; stop[s] = t + n; }
     for (int s = 0; s + 1 < STREAMS; s++) stop[s] = adr[s + 1];
     u8 op[256];
-    opcodes(op);
+    address_opcodes(op);
     Rc *c = sch_alloc(e, sizeof *c);
     rc_start_dec(c, e, side + r.pos, sn - r.pos);
     Prob *flag = sch_alloc(e, CONTEXTS * sizeof *flag);

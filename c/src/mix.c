@@ -2,6 +2,7 @@
  * weighs them, an arithmetic coder turns the result into output.
  * Follows the ideas of Matt Mahoney's PAQ family.
  * Copyright (c) 2026 Taiizor. MIT License. */
+#include "code.h"
 #include "mix.h"
 #include "rls.h"
 
@@ -30,10 +31,16 @@ struct Mix {
     int mm_shift, mlen, full;
 };
 
+/* ARM64: the last four instructions, and for every opcode the last two */
+typedef struct { u32 w[4], same[256], same2[256]; } Arm;
+
 static u16 rate[256];
 static u8 confidence[256], count_class[256];
+static u8 x86_one[256], x86_two[256], x86_address[256];
 
 void mix_tables(void) {
+    x86_opcodes(x86_one, x86_two);
+    address_opcodes(x86_address);
     for (int i = 0; i < 256; i++) {
         u32 r = 655360u / (u32)(10 * i + 16);           /* 65536 / (n + 1.6) */
         rate[i] = (u16)(r < 409 ? 409 : r);

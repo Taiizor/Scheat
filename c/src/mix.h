@@ -3,7 +3,7 @@
 #include "common.h"
 /* Context mixing model for text, code, tables, executables and pixels.
  * Parameter of a segment: 0 text, 1 binary, 2..16383 records of that many
- * bytes, or PIX_PAR(row, class) for 8-bit pixels. */
+ * bytes, PIX_PAR(row, class) for 8-bit pixels, or PAR_X86 and PAR_ARM64 for machine code without its addresses. */
 typedef struct Mix Mix;
 void mix_tables(void);                  /* called once by sch_tables_init() */
 /* bytes: total input the model will see; full: context set, 0 (light), 1 or 2 (maximum) */

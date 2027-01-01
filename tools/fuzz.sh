@@ -14,6 +14,8 @@ for f in "$ROOT"/testdata/samples/*; do
     done
 done
 { printf '\005'; tail -c 9000 "$ROOT/testdata/samples/machine.bin"; } > corpus/roundtrip/machine-end
+{ printf '\006'; tail -c 9000 "$ROOT/testdata/samples/opcodes.bin"; } > corpus/roundtrip/opcodes-end
+{ printf '\006'; tail -c 30000 "$ROOT/testdata/samples/arm64.bin" | head -c 9000; } > corpus/roundtrip/arm64-end
 common="-max_total_time=$SECONDS_EACH -rss_limit_mb=4000 -timeout=60 -print_final_stats=1"
 status=0
 # shellcheck disable=SC2086

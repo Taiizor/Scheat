@@ -269,6 +269,58 @@ def copies_gz():
     return gzip.compress(bytes(out), 9, mtime=0)
 save("copies.gz", copies_gz())
 
+def instructions(size, wide):
+    """x86 code from all over the opcode map, with enough calls to be recognised."""
+    code = bytearray()
+    targets = [R.randrange(0, 1 << 20) for _ in range(50)]
+    def modrm(reg):
+        mod, rm = R.randrange(4), R.randrange(8)
+        out = bytes([mod << 6 | reg << 3 | rm])
+        if mod != 3 and rm == 4:
+            out += bytes([R.randrange(256)])
+            if mod == 0 and out[1] & 7 == 5: return out + R.randbytes(4)
+        if mod == 0 and rm == 5: return out + struct.pack("<i", R.choice(targets) - len(code))
+        return out + R.randbytes([0, 1, 4, 0][mod])
+    while len(code) < size:
+        k = R.randrange(16)
+        if k < 4: code += b"\xe8" + struct.pack("<i", R.choice(targets) - (len(code) + 5))
+        elif k == 4: code += R.choice([b"\x66", b"\xf2", b"\xf3", b"\xf0", b"\x64"])
+        elif k == 5 and wide: code += bytes([R.randrange(0x40, 0x50), R.randrange(0xB8, 0xC0)]) + R.randbytes(8)
+        elif k < 8: code += bytes([0x0F, R.randrange(256)]) + modrm(R.randrange(8))
+        elif k == 8: code += bytes([0x0F, R.choice([0x38, 0x3A]), R.randrange(256)]) + modrm(R.randrange(8)) + R.randbytes(1)
+        elif k == 9: code += R.choice([b"\xc5" + R.randbytes(2), b"\xc4" + R.randbytes(3)]) + modrm(R.randrange(8))
+        elif k == 10: code += bytes([R.choice([0xF6, 0xF7, 0x80, 0x81, 0x83, 0xC6, 0xC7, 0x69, 0x6B])]) + modrm(R.randrange(8)) + R.randbytes(R.choice([1, 4]))
+        else: code += (bytes([0x48 | R.randrange(8)]) if wide else b"") + bytes([R.choice([0x89, 0x8B, 0x8D, 0x01, 0x3B, 0x85])]) + modrm(R.randrange(8))
+    return bytes(code[:size])
+save("opcodes.bin", instructions(49152, False) + text[:16384] + instructions(49152, True))
+
+def arm64_code(size, page):
+    """ARM64 code as compilers and linkers leave it, and as they do not. page: offset of its start in a page."""
+    code = bytearray()
+    calls, data = [R.randrange(0, 1 << 18) for _ in range(60)], [R.randrange(0, 1 << 20) for _ in range(60)]
+    put = lambda *w: code.extend(struct.pack(f"<{len(w)}I", *(x & 0xFFFFFFFF for x in w)))
+    adrp = lambda r, pages: 0x90000000 | (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5 | r
+    def use(r, offset):
+        s = R.choice([x for x in range(5) if offset % (1 << x) == 0])
+        kind = {0: 0x91000000, 1: 0x79400000, 2: 0xB9400000, 3: 0xF9400000, 4: 0x3DC00000}[s]
+        return kind | (offset >> s) << 10 | r << 5 | R.randrange(32)
+    while len(code) < size:
+        pc, k, r = len(code), R.randrange(20), R.randrange(31)
+        if k < 4: put(0x94000000 | (R.choice(calls) - pc // 4) & 0x3FFFFFF)
+        elif k == 4: put(0x14000000 | R.choice([R.randrange(-300, 300), R.choice(calls) - pc // 4, 0]) & 0x3FFFFFF)
+        elif k < 10:
+            target = R.choice(data) & ~7
+            word = adrp(r, (target >> 12) - ((pc + page) >> 12))
+            between = [0xAA0003E0 | R.randrange(1 << 5) << 16 | 19] * R.choice([0, 0, 0, 1, 2, 9])
+            if k == 9: between += [adrp(r, R.randrange(1, 9))]  # the register is overwritten
+            put(word, *between, use(r, target & 4095))
+        elif k == 10: put(0x94000000, adrp(r, 0), use(r, 0))  # left to the linker
+        elif k == 11: put(adrp(r, R.choice([-(1 << 20), (1 << 20) - 1, 5])), 0xF9400000 | 4095 << 10 | r << 5)  # far away; an offset beyond the page
+        else: put(R.choice([0xD503201F, 0xA9BF7BFD, 0x910003FD, 0xD65F03C0, 0xF9400000 | R.randrange(1 << 10), 0x54000000 | R.randrange(1 << 8), 0xB4000000 | R.randrange(1 << 9)]))
+    return bytes(code[:size])
+# instructions that start at every position modulo 4, pages that start anywhere, data in between, an odd end
+save("arm64.bin", arm64_code(61440, 0) + text[:8192] + text[:1] + arm64_code(40960, 2976) + text[8193:16384] + arm64_code(12291, 1024) + noise[:3])
+
 # not part of the vectors: expands enormously, twice. The encoder must stay within the decoder's limits.
 extra = OUT.parent / "extra"
 extra.mkdir(exist_ok=True)

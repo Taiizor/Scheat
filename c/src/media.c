@@ -24,9 +24,15 @@ void hints_remap(Hints *h, const Edit *ed, size_t n) {
     for (size_t i = 0; i < h->n; i++) {
         Hint x = h->h[i];
         while (k < n && ed[k].at + ed[k].del <= x.a) { shift += (i64)ed[k].ins - (i64)ed[k].del; k++; }
-        if (k < n && ed[k].at < x.end) continue;            /* touched: forget it */
-        x.a = (size_t)((i64)x.a + shift);
-        x.end = (size_t)((i64)x.end + shift);
+        if (k < n && ed[k].at < x.end) {
+            if (x.par < PAR_CODE) continue;                 /* touched: forget it */
+            x.a = (size_t)((i64)(ed[k].at < x.a ? ed[k].at + ed[k].ins : x.a) + shift); /* but code stays code */
+            for (; k < n && ed[k].at + ed[k].del <= x.end; k++) shift += (i64)ed[k].ins - (i64)ed[k].del;
+            x.end = (size_t)((i64)(k < n && ed[k].at < x.end ? ed[k].at : x.end) + shift);
+        } else {
+            x.a = (size_t)((i64)x.a + shift);
+            x.end = (size_t)((i64)x.end + shift);
+        }
         h->h[out++] = x;
     }
     h->n = out;

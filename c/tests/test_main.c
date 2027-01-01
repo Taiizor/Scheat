@@ -200,7 +200,7 @@ static void test_vectors(void) {
         free(b.b);
     }
     /* archives of earlier versions must stay readable */
-    static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7" };
+    static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7", "arm64.elf", "3", "machine.bin", "7", "copies.gz", "7" };
     for (size_t i = 0; i < sizeof old / sizeof *old; i += 2) {
         char name[80];
         snprintf(name, sizeof name, "%s.%s.scheat", old[i], old[i + 1]);
@@ -217,7 +217,7 @@ static void test_vectors(void) {
 
 /* Damaged archives must be refused - never crash, hang or return wrong data */
 static void test_damage(void) {
-    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "copies.gz" };
+    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "opcodes.bin", "arm64.bin", "copies.gz" };
     int undetected = 0;
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         Blob b = load("samples", names[k]);
@@ -282,7 +282,7 @@ static void test_damage(void) {
     for (int r = 0; r < 3000; r++) {
         for (size_t i = 0; i < sizeof g; i++) g[i] = (uint8_t)rnd();
         memcpy(g, "SCHT\x17", 5);
-        g[5] = (uint8_t)(rnd() & 7);
+        g[5] = (uint8_t)(rnd() & 15);
         uint8_t *d;
         size_t dn;
         scheat_dparams dp = { 1, 1 << 20, 0 };

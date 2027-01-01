@@ -1,14 +1,12 @@
-/* Branch filter for executables, and removal of long repeats.
+/* Removal of long repeats, and the branch filter of old archives.
  * Copyright (c) 2026 Taiizor. MIT License. */
 #include "layers.h"
 
 /* ---------- branch filter ----------
- * Calls and jumps hold distances relative to their own position. Turned into
- * absolute targets, calls of the same function look the same everywhere. */
+ * Only for old archives: relative call targets were made absolute, in place. Encoders used it for x86
+ * before 1.2 and for ARM64 before 1.3; split.c and arm64.c do this better now. */
 enum { ARCH_X86 = 1, ARCH_ARM64 = 2 };
-typedef struct { size_t a, len; int arch; } Code;
 
-/* Only for archives made before 1.2; now split.c does this better. The encoder walked backwards. */
 static void x86_inverse(u8 *p, size_t n) {
     if (n < 5) return;
     for (size_t i = 0; i <= n - 5; i++) {
@@ -21,93 +19,13 @@ static void x86_inverse(u8 *p, size_t n) {
         }
     }
 }
-static void arm64(u8 *p, size_t n, int inverse) {
+static void arm64_old_inverse(u8 *p, size_t n) {
     for (size_t i = 0; i + 4 <= n; i += 4) {
         const u32 v = le32(p + i);
         if (v >> 26 != 0x25) continue;                      /* BL */
-        const u32 t = (inverse ? v - (u32)(i >> 2) : v + (u32)(i >> 2)) & 0x3ffffff, r = 0x25u << 26 | t;
+        const u32 r = 0x25u << 26 | ((v - (u32)(i >> 2)) & 0x3ffffff);
         for (int k = 0; k < 4; k++) p[i + (size_t)k] = (u8)(r >> (8 * k));
     }
-}
-
-static int code_regions(const u8 *b, size_t n, size_t i, Code *out, int max, size_t *skip) {
-    int c = 0;
-    const size_t m = n - i;
-    const u8 *p = b + i;
-    if (p[0] == 'M' && p[1] == 'Z') {                       /* Windows: PE */
-        const size_t pe = le32(p + 60);
-        if (pe < 64 || pe > 4096 || pe + 24 > m || memcmp(p + pe, "PE\0\0", 4)) return 0;
-        const u32 mach = le16(p + pe + 4), ns = le16(p + pe + 6), opt = le16(p + pe + 20);
-        const int arch = mach == 0xaa64 ? ARCH_ARM64 : 0;
-        for (u32 k = 0; arch && k < ns && k < 96 && c < max; k++) {
-            const size_t s = pe + 24 + opt + 40 * (size_t)k;
-            if (s + 40 > m) break;
-            const size_t len = le32(p + s + 16), off = le32(p + s + 20);
-            if (!(le32(p + s + 36) & 0x20) || off > m) continue; /* IMAGE_SCN_CNT_CODE */
-            out[c++] = (Code){ i + off, min_sz(len, m - off), arch };
-        }
-    } else if (!memcmp(p, "\x7f""ELF", 4) && p[5] == 1) {   /* Linux and others: little-endian ELF */
-        const int w64 = p[4] == 2;
-        const u32 mach = le16(p + 18);
-        const int arch = mach == 183 ? ARCH_ARM64 : 0;
-        const size_t ph = le32(p + (w64 ? 32 : 28)), es = le16(p + (w64 ? 54 : 42)), cnt = le16(p + (w64 ? 56 : 44));
-        for (size_t k = 0; arch && k < cnt && k < 64 && c < max; k++) {
-            const size_t s = ph + es * k;
-            if (es < 32 || s + 56 > m) break;
-            const u32 flags = le32(p + s + (w64 ? 4 : 24));
-            const size_t off = le32(p + s + (w64 ? 8 : 4)), len = le32(p + s + (w64 ? 32 : 16));
-            if (le32(p + s) != 1 || !(flags & 1) || off > m) continue; /* PT_LOAD, executable */
-            out[c++] = (Code){ i + off, min_sz(len, m - off), arch };
-        }
-    } else if (le32(p) == 0xfeedfacf) {                     /* macOS: 64-bit Mach-O */
-        const u32 cpu = le32(p + 4), cmds = le32(p + 16);
-        const int arch = cpu == 0x0100000c ? ARCH_ARM64 : 0;
-        size_t s = 32;
-        for (u32 k = 0; arch && k < cmds && k < 64 && c < max; k++) {
-            if (s + 72 > m) break;
-            const size_t l = le32(p + s + 4);
-            if (le32(p + s) == 0x19 && !memcmp(p + s + 8, "__TEXT\0", 7)) {
-                const size_t off = le32(p + s + 40), len = le32(p + s + 48);
-                if (off <= m) out[c++] = (Code){ i + off, min_sz(len, m - off), arch };
-            }
-            if (l < 8 || l > m - s) break;
-            s += l;
-        }
-    }
-    for (int k = 0; k < c; k++) if (out[k].a + out[k].len - i > *skip) *skip = out[k].a + out[k].len - i;
-    return c;
-}
-
-u8 *branch_forward(Env *e, u8 *b, size_t n, int owned, Buf *side) {
-    size_t end = 0;
-    u64 regions = 0;
-    Buf list = { NULL, 0, 0, 0, side->e };
-    for (size_t i = 0; i + 256 < n;) {
-        Code c[96];
-        size_t skip = 0;
-        int k = 0;
-        if ((b[i] == 'M' && b[i + 1] == 'Z') || (b[i] == 0x7f && b[i + 1] == 'E') || (b[i] == 0xcf && b[i + 1] == 0xfa)) k = code_regions(b, n, i, c, 96, &skip);
-        for (int j = 0; j < k; j++) {
-            if (c[j].a < end || c[j].len < 64) continue;    /* regions must be ordered and disjoint */
-            if (!owned) { /* never touch the caller's data */
-                u8 *copy = sch_alloc_raw(e, n);
-                memcpy(copy, b, n);
-                b = copy;
-                owned = 1;
-            }
-            arm64(b + c[j].a, c[j].len, 0);
-            buf_varint(&list, c[j].a - end);
-            buf_varint(&list, (u64)c[j].len << 2 | (u64)c[j].arch);
-            end = c[j].a + c[j].len;
-            regions++;
-        }
-        i += skip ? skip : 1;
-    }
-    if (!regions) return NULL;
-    buf_varint(side, regions);
-    buf_put(side, list.b, list.n);
-    sch_free(side->e, list.b);
-    return b;
 }
 void branch_inverse(Env *e, u8 *b, size_t n, const u8 *side, size_t sn) {
     Rd r = { side, sn, 0, e };
@@ -116,7 +34,7 @@ void branch_inverse(Env *e, u8 *b, size_t n, const u8 *side, size_t sn) {
         const u64 gap = rd_varint(&r), v = rd_varint(&r), len = v >> 2;
         if (gap > n - end || len > n - end - gap) CORRUPT(e);
         if ((v & 3) == ARCH_X86) x86_inverse(b + end + gap, (size_t)len);
-        else if ((v & 3) == ARCH_ARM64) arm64(b + end + gap, (size_t)len, 1);
+        else if ((v & 3) == ARCH_ARM64) arm64_old_inverse(b + end + gap, (size_t)len);
         else CORRUPT(e);
         end += (size_t)(gap + len);
     }
@@ -197,7 +115,7 @@ int dedup_forward(Env *e, const u8 *b, size_t n, size_t groups, Buf *out, Buf *s
                 const u32 min = zone < n && (src / zone != a / zone || !is_text(b + pos)) ? SHORT_MIN : NEAR_MIN;
                 /* pictures and sound lose their geometry if parts disappear */
                 const Hint *x = h->n ? hint_at(h, a, a + min_sz(l, SEG)) : NULL;
-                if (l >= min && (!x || l >= 4 * SEG)) {
+                if (l >= min && (!x || x->par >= PAR_CODE || l >= 4 * SEG)) {
                     if (l < DEDUP_MIN) layer = LAYER_COPIES;
                     if (nc == cap) cp = sch_grow(e, cp, (cap = cap * 2 + 64) * sizeof *cp);
                     cp[nc++] = (Copy){ (u32)a, (u32)src, (u32)l };

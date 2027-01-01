@@ -18,12 +18,13 @@
 #endif
 MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
     const u32 mask = m->tab_mask, row = par & 16383;
-    const size_t bpp = PIX_BPP[par >> 14];
-    const int mode = bpp ? 3 : par < 2 ? (int)par : 2;
+    const size_t bpp = par < PAR_CODE ? PIX_BPP[par >> 14] : 0;
+    const int mode = par >= PAR_CODE ? 4 : bpp ? 3 : par < 2 ? (int)par : 2; /* text, binary, records, pixels, code */
+    const int set = mode == 4 ? 3 : mode;                           /* code borrows the weights for pixels */
     enum { full = MIX_FULL };
     const int na = full == 2 ? 14 : !full ? 6 : mode ? 10 : 9;      /* active contexts */
-    const int nord = full ? (mode || full == 2 ? 6 : 5) : mode == 0 ? 4 : mode == 1 ? 4 : mode == 2 ? 2 : 6; /* plain orders come first */
-    u16 (*ind)[256][4] = m->ind[mode];
+    const int nord = full ? (mode || full == 2 ? 6 : 5) : mode == 2 ? 2 : mode == 3 ? 6 : 4; /* plain orders come first */
+    u16 (*ind)[256][4] = m->ind[set];
     size_t off[24];
     const int noff = bpp ? pix_offsets(off, row, bpp) : 0;
     const size_t lim = a;                                   /* pixels: start of the image */
@@ -34,13 +35,16 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
     double pd = 0;
     i32 pd32 = 0, slope = 0;
     Rls *ir = NULL;
+    X86 x86 = { { 0 }, 0, 0, 0, 0 };
+    Arm arm;
+    if (mode == 4) memset(&arm, 0, sizeof arm);
 
     for (size_t pos = a; pos < end; pos++) {
         /* ---- contexts for this byte ---- */
         const u32 c4 = (u32)c8, c1 = c4 & 255;
         const u32 mh = (u32)((c8 & 0xffffffffffffull) * 0x9E3779B97F4A7C15ull >> m->mm_shift);
         PREFETCH(&m->mm[mh]);
-        u32 h[MIX_CTX], col = 0;
+        u32 h[MIX_CTX], col = 0, near1 = c1;
 #define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n) & 63)) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
         if (mode == 0) {
             const u32 wh = word * 0x2F0B4C47u;
@@ -107,6 +111,62 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
                 h[12] = (up << 16 | upr << 8 | c1) * 0x2545F491u + 14;
                 h[13] = (col << 8 | (c4 >> 8 & 255)) * 0x85EBCA6Bu + 15;
             }
+        } else if (mode == 4) {
+#define CTX(key, x, i) ((((key) ^ ((u32)(x) + (i) * 0x1000193u) * 0x85EBCA6Bu) * 0x6F4F2A35u) + (i))
+            if (par & 4) { /* ARM64, opcodes first */
+                const u32 j = ((u32)pos - par) & 3, now = j ? c4 & ((1u << (8 * j)) - 1) : 0; /* this instruction so far */
+                if (!j) {
+                    for (int i = 3; i; i--) arm.w[i] = arm.w[i - 1];
+                    arm.w[0] = c4;
+                    arm.same2[c4 >> 24] = arm.same[c4 >> 24];
+                    arm.same[c4 >> 24] = c4;
+                }
+                const u32 w1 = arm.w[0], w2 = arm.w[1], op1 = w1 >> 24, sh = 24 - 8 * j;
+                const u32 op = j ? now >> (8 * (j - 1)) : 256, same = j ? arm.same[op] : 0, same2 = j ? arm.same2[op] : 0;
+                const u32 k = (now + 1) * 0x9E3779B1u + j * 0x2F0B4C47u, kop = (op + 1) * 0x85EBCA6Bu + j * 0x2F0B4C47u;
+                const u32 x8 = CTX(k, op1 << 8 | (w1 & 31), 9), x17 = CTX(k, op1 << 24 | (w2 >> 24) << 16 | (arm.w[2] >> 24) << 8 | arm.w[3] >> 24, 18);
+                const u32 x19 = CTX(kop, w1, 20), x22 = CTX(kop, same >> sh & 255, 23), x24 = CTX(kop, (w1 >> sh & 255) << 8 | (w2 >> sh & 255), 25);
+                if (full) {
+                    h[0] = CTX(0, c1 | j << 8, 35);
+                    h[1] = CTX(k, (w1 >> 21) << 11 | w2 >> 21, 13);
+                    h[2] = x24; h[3] = x8; h[4] = x19; h[5] = x17;
+                    h[6] = CTX(k, same2 * 0x3D4D51CBu ^ same, 38);
+                    h[7] = k;
+                    h[8] = CTX(kop, (w1 & 31) << 5 | (w2 & 31), 21);
+                    h[9] = x22;
+                    if (full == 2) {
+                        h[10] = CTX(kop, (w1 & 0x3ff) | op1 << 16, 22);
+                        h[11] = CTX(kop, (same >> sh & 255) << 8 | (same2 >> sh & 255), 24);
+                        h[12] = CTX(k, w2, 10);
+                        h[13] = CTX(k, w1 & 0xffe0001f, 12);
+                    }
+                } else { h[0] = x22; h[1] = x19; h[2] = x8; h[3] = x17; h[4] = k; h[5] = x24; }
+                near1 = j ? op : op1;
+                col = j << 6 | near1 >> 2;
+            } else {
+                const u32 part = (u32)x86.state | (x86.state >= X_OFFSET ? (u32)x86.left << 3 : 0), *in = x86.insn;
+                const u32 k = (x86.hash + 1) * 0x9E3779B1u + part * 0x2F0B4C47u, kop = ((in[0] >> 8) + 1) * 0x85EBCA6Bu + part * 0x3D4D51CBu;
+                const u32 x33 = CTX(k, ((in[1] >> 16) * 0x3D4D51CBu ^ in[2] >> 16) * 0x2C9277B5u ^ in[3] >> 16 ^ (in[4] >> 16) * 0x6F4F2A35u, 34);
+                const u32 x27 = CTX(part, c1, 28), x17 = (c4 & 0xffff00) * 0x2F0B4C47u + 1, x1 = CTX(k, in[1] >> 16, 2), x22 = CTX(kop, in[1], 23);
+                if (full) {
+                    h[0] = (c4 >> 16) * 0x2C9277B5u + 4;
+                    h[1] = x33;
+                    h[2] = CTX(part, c4 & 0xffff, 26);
+                    h[3] = x27;
+                    h[4] = CTX(k, in[2], 8);
+                    h[5] = x1; h[6] = x22;
+                    h[7] = CTX(k, in[1] * 0x3D4D51CBu ^ in[2], 5);
+                    h[8] = x17; h[9] = k;
+                    if (full == 2) {
+                        h[10] = CTX(kop, c4 & 0xffff, 33);
+                        h[11] = ORDER(2);
+                        h[12] = ORDER(8);
+                        h[13] = CTX(k, in[1] & 0xff00, 29);
+                    }
+                } else { h[0] = x33; h[1] = x27; h[2] = x17; h[3] = x1; h[4] = k; h[5] = x22; }
+                near1 = col = (u32)x86.state << 5 | c1 >> 3;
+            }
+#undef CTX
         } else {
             const u32 ch = (u32)(pos % bpp);
             ir = &m->ir[ch];
@@ -156,10 +216,10 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
         const i32 lr = (i32)(393 + 5369856 / (4096 + m->seen));
         if (m->seen < 1u << 30) m->seen++;
 #if MIX_FULL
-        i32 (*wbs)[MIX_IN] = mode == 3 ? &m->w_pix[col * 8] : mode == 2 ? &m->w_col[(col & 255) * 8] : &m->w_c1[c1 * 8];
+        i32 (*wbs)[MIX_IN] = mode >= 3 ? &m->w_pix[col * 8] : mode == 2 ? &m->w_col[(col & 255) * 8] : &m->w_c1[c1 * 8];
         const u32 o3 = (c4 & 0xffffff) * 0x9E3779B1u >> 16;
 #endif
-        const u32 o1 = mode == 3 ? col : c1;
+        const u32 o1 = mode == 3 ? col : near1;
         Bucket *cur[MIX_CTX];
         u32 c0 = 1;
         const int byte = c->mode == RC_DEC ? 0 : s[pos];
@@ -210,9 +270,9 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
             in[LANE_O0 + 3] = 77;
 
             /* 2. a small gated network combines them */
-            i32 *wa = m->w_c0[mode][c0], *wc = m->w_state[mode][seen * 32 + ms * 8 + b];
+            i32 *wa = m->w_c0[set][c0], *wc = m->w_state[set][seen * 32 + ms * 8 + b];
             const i32 da = dot(wa, in, LANES), dc = dot(wc, in, LANES);
-            i32 *w2 = m->w_final[mode][ms * 256 + (int)c0];
+            i32 *w2 = m->w_final[set][ms * 256 + (int)c0];
 #if MIX_FULL
             i32 *wb = wbs[b];
             const i32 db = dot(wb, in, LANES);
@@ -267,6 +327,7 @@ MIX_TARGET static void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 
             m->ierr[pos & (PIX_ERR - 1)] = (u16)(d < 0 ? -d : d);
             rls_update(ir, ch - pd);
         }
+        if (mode == 4 && !(par & 4)) x86_next(&x86, (u32)c8 >> 8 & 255, c1, ch, par & 1, x86_one, x86_two, x86_address);
         c8 = c8 << 8 | ch;
         if (ch >= 'A' && ch <= 'Z') ch += 32;
         if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128) word = (word + ch + 1) * 0x2C9277B5u;

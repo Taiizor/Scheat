@@ -212,6 +212,11 @@ u32 rc_num(Rc *c, NumModel *m, u32 v);            /* Elias-gamma style, adaptive
 enum { SEG_GEN, SEG_MONO, SEG_STEREO, SEG_PIX8, SEG_RAW, SEG_KINDS };
 
 /* A region known to be uncompressed pixels or audio (found by the parsers) */
+/* Parameters of machine code among the general segments; only in hints and for context mixing */
+#define PAR_CODE 65536u                 /* and above */
+#define PAR_X86 (PAR_CODE | 0u)         /* + 1: 64-bit */
+#define PAR_ARM64 (PAR_CODE | 4u)       /* + position of the first instruction modulo 4 */
+#define PAR_CODE_OK(par) ((par) >> 3 == PAR_CODE >> 3 && (par) != PAR_X86 + 2 && (par) != PAR_X86 + 3)
 typedef struct { size_t a, end; u32 par; u8 kind; } Hint;
 typedef struct { Hint *h; size_t n, cap; } Hints;
 

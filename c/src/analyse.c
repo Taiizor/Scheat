@@ -222,7 +222,7 @@ void analyse(Env *e, int threads, Analysis *A) {
         if (A->kind[i] != SEG_GEN || p[i] < 2 || p[i] > RECORD_MAX || hint_at(A->hints, i * SEG, min_sz((i + 1) * SEG, A->n))) continue;
         size_t same = 0, all = 0;
         for (size_t k = i > 4 ? i - 4 : 0; k <= i + 4 && k < A->nseg; k++)
-            if (A->kind[k] == SEG_GEN && p[k]) { all++; same += p[k] == p[i]; }
+            if (A->kind[k] == SEG_GEN && p[k] && p[k] < PAR_CODE) { all++; same += p[k] == p[i]; }
         if (same * 2 <= all) A->par[i] = 1;
     }
     sch_free(e, p);

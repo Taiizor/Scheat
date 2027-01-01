@@ -1,2 +1,3 @@
-Archives written by Scheat 1.0.0, named `sample.level.scheat`. They use layers that encoders no
-longer write (id 2 for x86 code). Never rebuild them: every later version must be able to read them.
+Archives written by earlier versions, named `sample.level.scheat`: `program.exe` and `mixed.bin` by 1.0.0, the
+others by 1.2.0. Some use layers that encoders no longer write (id 2). Never rebuild them: every later
+version must be able to read them.

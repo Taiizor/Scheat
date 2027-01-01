@@ -1,5 +1,8 @@
 /* Memory, buffers, checksums, tables, arithmetic coder.
  * Copyright (c) 2026 Taiizor. MIT License. */
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE /* madvise and MADV_HUGEPAGE, which -std=c11 hides */
+#endif
 #include "common.h"
 #include "mix.h"
 #if defined(__linux__)

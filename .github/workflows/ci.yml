@@ -57,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cmake -S c -B build -DCMAKE_C_FLAGS=-Werror && cmake --build build --parallel
+      - run: nm -u build/libscheat.a | grep -w madvise # large memory pages: a fifth of the speed of levels 6 to 9
       - run: cmake -S c -B build-clang -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=-Werror && cmake --build build-clang --parallel
       - run: shellcheck c/tests/cli_test.sh
 

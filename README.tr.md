@@ -130,8 +130,9 @@ açarken her kütüphanede bulunan çıktı ve bellek sınırlarını kullanın.
 2. **Dönüştür.** Makine kodundaki adresler mutlak hâle getirilir, uzun tekrarlar çıkarılır.
 3. **Tanı.** Her 32 KB'ta bir neye baktığına karar verir: metin, kayıt, piksel, ses örneği ya da gürültü.
 4. **Tahmin et ve kodla.** 1-5. düzeyler LZMA geleneğinde bir sözlük kodlayıcı kullanır. 6-9. düzeylerde
-   PAQ geleneğinde çok sayıda küçük model her bit için oy verir. Resim ve ses, komşularından tahmin
-   edilir.
+   PAQ geleneğinde çok sayıda küçük model her bit için oy verir; zaten neredeyse kesin olan baytlar tek adımda
+   geçilir. 6. düzey, düz metinleri ve veritabanlarını bunun yerine sıralar (Burrows-Wheeler dönüşümü); bu on kat
+   hızlıdır. Resim ve ses, komşularından tahmin edilir.
 
 Ayrıntılar [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), dosya biçimi
 [docs/FORMAT.md](docs/FORMAT.md) belgesinde (İngilizce).

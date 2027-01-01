@@ -158,8 +158,9 @@ offers.
 3. **Recognise.** Every 32 KB, Scheat decides what it is looking at: text, records, pixels, samples
    or noise.
 4. **Predict and code.** Levels 1-5 use a dictionary coder in the tradition of LZMA. Levels 6-9 let many
-   small models vote on every single bit, in the tradition of PAQ. Pictures and sound are
-   predicted from their neighbourhood.
+   small models vote on every single bit, in the tradition of PAQ, and pass over what is almost
+   certain anyway. Level 6 sorts prose and databases instead (the Burrows-Wheeler transform), which is ten
+   times as fast. Pictures and sound are predicted from their neighbourhood.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the file format is specified in
 [docs/FORMAT.md](docs/FORMAT.md).

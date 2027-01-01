@@ -86,7 +86,7 @@ def write(r, programs, path):
         names = ", ".join(x.split("/")[1] for x in s0["set"].split(","))
         w(f"\n## Speed and memory\n\nOne thread, {mb(s0['bytes'])} MB ({names}), wall-clock time including program start. "
           "At levels 1-5, Scheat decompresses its result and compares it with the original before it reports success; this is included. "
-          "Scheat, zstd, xz and 7-Zip can also use several threads. Real speed depends on the data: images and sound decompress faster than text at levels 6-9.\n")
+          "Scheat, zstd, xz and 7-Zip can also use several threads. Real speed depends on the data: at level 6, prose and databases are several times as fast as programs, and at levels 7-9, images, sound and tables are the fastest.\n")
         rows = []
         for p in RIVALS + OURS:
             if p in speed:
@@ -123,8 +123,8 @@ def write(r, programs, path):
         w(f"- **On ordinary data, the fast levels are no match for zstd.** In the speed test, `scheat -1` reaches {at('scheat -1')}, `zstd -3` {at('zstd -3')}. "
           "Levels 2 and 3 pay off for files that Scheat can look into; level 1 cannot do even that.")
     w("""\
-- **Decompression at levels 6-9 takes as long as compression.** That is inherent to context mixing. Archives that are read often should use
-  level 5 or below.
+- **Decompression at levels 6-9 takes as long as compression.** That is inherent to context mixing; only prose and databases at level 6 are an exception.
+  Archives that are read often should use level 5 or below.
 - **MP3, MP4, AAC, WebP and other modern media** cannot be reduced noticeably; Scheat stores them almost unchanged.
 - **Specialised programs can be better in their field**, for example OptimFROG for audio, or JPEG XL if a photo may change its format. PAQ8 and cmix reach
   smaller sizes than level 9 and need many times longer.
@@ -167,7 +167,7 @@ TEXT = {
         "less": "{:.0f} % less", "more": "{:.0f} % more",
         "head": ["Level", "Good for", "Size", "Compress", "Decompress", "Memory"],
         "use": ["storing, with checksum and directory", "the fastest; never looks inside files", "fast, looks inside files", "daily backups", "a bit smaller",
-                "**default**: usually smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget", "archives", "long-term archives", "the smallest result, patience required"],
+                "**default**: usually smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget; fast with prose and databases", "archives", "long-term archives", "the smallest result, patience required"],
         "note": "Size in percent of the original, MB/s with one thread, for {files} ({mb} MB) on a virtual server; for comparison, `xz -9e`: {xz}. Levels 1-5 include "
                 "decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads."},
     "tr": {
@@ -178,7 +178,7 @@ TEXT = {
         "less": "%{:.0f} daha az", "more": "%{:.0f} daha çok",
         "head": ["Düzey", "Ne için?", "Boyut", "Sıkıştırma", "Açma", "Bellek"],
         "use": ["yalnız saklama; sağlama değeri ve klasör desteğiyle", "en hızlısı; dosyaların içine bakmaz", "hızlı, dosyaların içine bakar", "günlük yedekler", "biraz daha küçük",
-                "**varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
+                "**varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler; düz metin ve veritabanlarında hızlı", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
         "note": "Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; {files} dosyalarında ({mb} MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: {xz}. "
                 "1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır."}}
 

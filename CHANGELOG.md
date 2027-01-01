@@ -6,6 +6,24 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+## [1.5.0]
+
+Level 6 becomes about ten times as fast for prose and databases, and levels 6 to 9 become up to three times as fast for
+tables, logs and markup. In most cases, the results are a little smaller, too.
+
+### Changed
+
+- Level 6 sorts prose and databases with the Burrows-Wheeler transform instead of predicting every bit, if there are at
+  least 2 MiB of them. In our tests, decompressing is 9 to 13 times as fast as before, and compressing 3 to 5 times. The
+  size changes by -5 to +2 %. Larger blocks also use several processors.
+- Levels 6 to 9 code bytes that are almost certain with one decision instead of eight. Tables, logs and XML are
+  decompressed 2 to 3 times as fast, programs about 1.1 times. Prose at levels 7 to 9 stays as fast as it was.
+- At levels 6 to 9, the model goes on with a repeat after a difference. Files become 0.3 to 1.5 % smaller on
+  average, some programs up to 4 %.
+- **Archives of levels 6 to 9 need Scheat 1.5 or newer.** Older versions refuse them and say that the file was
+  written by a newer version. Files of all older versions can be read, and levels 1 to 5 still write archives that older
+  versions read.
+
 ## [1.4.0]
 
 Levels 6 to 9 become much faster on Linux and Windows, without any other change: the output is byte for byte the same as
@@ -100,7 +118,8 @@ First release. Format version 1.
 - Native implementations in Rust, Go and C# that produce identical files.
 - Format specification, test vectors, fuzzers and a reproducible benchmark.
 
-[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/Taiizor/Scheat/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Taiizor/Scheat/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Taiizor/Scheat/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Taiizor/Scheat/compare/v1.1.0...v1.2.0

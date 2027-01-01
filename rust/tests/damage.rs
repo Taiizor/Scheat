@@ -46,6 +46,24 @@ fn damaged_archives() {
     }
 }
 
+/// Blocks of sorted text, whose decoder walks through a permutation that the data describes.
+#[test]
+fn damaged_sorted_text() {
+    let Some(dir) = testdata() else { return };
+    let text = load(&dir.join("samples/english.txt"));
+    let mut r = Rng(88172645463325252);
+    for (name, size) in [("sorted", text.len()), ("sorted_small", 20001)] {
+        let good = load(&dir.join("extra").join(name).with_extension("scheat"));
+        for round in 0..300 {
+            let mut bad = good.clone();
+            bad[20 + r.below(good.len() - 20)] ^= 1 << r.below(8);
+            if let Ok(out) = scheat::decompress_with(&bad, &DecompressOptions::new().threads(1 + round % 4)) {
+                assert!(out == text[..size], "{name}: damaged data gave a wrong result");
+            }
+        }
+    }
+}
+
 /// The side information of layer 5 is short: hit it, not the data.
 #[test]
 fn damaged_copies() {

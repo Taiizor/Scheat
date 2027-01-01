@@ -43,7 +43,7 @@ var (
 )
 
 // Version is the version of this module.
-const Version = "1.4.0"
+const Version = "1.5.0"
 
 const (
 	// DefaultLevel is the level used if [Options] is nil or its Level is 0.
@@ -67,7 +67,8 @@ type Options struct {
 	// compressing it (level 0 of the command line tool), use NoCompression.
 	//
 	// Levels 1 to 5 decompress quickly. From level 6 on, decompressing takes
-	// about as long as compressing.
+	// about as long as compressing. Level 6 is an exception for prose and
+	// databases, which it handles about ten times as fast.
 	Level int
 
 	// Threads is the number of goroutines that work at the same time. 0 means

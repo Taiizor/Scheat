@@ -22,6 +22,7 @@ input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── gr
 | Choosing a model per segment | `analyse.c` | `analyse.rs` | `analyse.go` | `Analyse.cs` |
 | Dictionary coder (levels 1-5) | `lz.c` | `lz.rs` | `lz.go` | `Lz.cs` |
 | Context mixing (levels 6-9) | `mix.c`, `mix_code.inc`, with AVX2 `mix_avx2.c`, `mix_avx2.inc` | `mix.rs` | `mix.go` | `Mix.cs`, `MixAvx2.cs` |
+| Sorted text (level 6) | `bwt.c` | `bwt.rs` | `bwt.go` | `Bwt.cs` |
 | Contexts for machine code | `code.h`, `mix_code.inc` | `code.rs` | `code.go` | `Code.cs` |
 | Signal coder | `sampled.c`, `rls.h` | `sampled.rs`, `rls.rs` | `sampled.go`, `rls.go` | `Sampled.cs`, `Rls.cs` |
 | Tables, coder, checksums | `common.c`, `common.h` | `common.rs` | `common.go` | `Common.cs` |
@@ -38,13 +39,22 @@ The command line tool exists once, in C (`c/cli`).
 | 3 | LZ, lazy, 32 candidates | yes | yes | 8 MiB | 64 MiB |
 | 4 | LZ, optimal parsing, binary trees, 12 steps | yes | yes | 8 MiB | 64 MiB |
 | 5 | LZ, optimal parsing, binary trees, 48 steps | yes | yes | 16 MiB | 256 MiB |
-| 6 | mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 32 | 256 MiB |
+| 6 | sorting for prose and databases, otherwise mixing, 6 contexts | yes | yes | 0.5-8 MiB, at most 32 | 256 MiB |
 | 7 | mixing, 9-10 contexts | yes | yes | 0.5-8 MiB, at most 32 | 256 MiB |
 | 8 | mixing, 9-10 contexts, larger tables | yes | yes | 4-8 MiB, at most 8 | 256 MiB |
 | 9 | mixing, 14 contexts | yes | yes | one | 512 MiB |
 
 With context mixing, more than four groups are only formed if each gets 8 MiB, and then a multiple of
 four, so that no processor waits for the last ones.
+
+Sorted text is not divided into groups, but into blocks of up to 64 MiB; larger blocks find more in common. Whether
+sorting or mixing is better cannot be seen from the bytes alone: program sources and tables look like text, but need up
+to a third more space when sorted. So level 6 tries both on a piece of every megabyte, or of one of several
+similar ones (`find_text` in `analyse.c`). With less than 2 MiB of such text, mixing needs less space.
+
+The mixing model first asks whether the next byte is simply the one that followed the last time. If it is almost certain
+of that, one decision takes the place of eight, and the contexts are not even looked at. Tables, logs and markup
+become two to three times as fast this way, and not larger.
 
 Layers are applied at every level except 0. Machine code is recognised by its content, not by file
 headers: programs inside archives, installers and parts of programs count, too. The layers that take the

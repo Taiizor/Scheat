@@ -9,7 +9,7 @@ public sealed class ScheatOptions
     private int _level = ScheatCodec.DefaultLevel, _threads, _frameSize;
 
     /// <summary>Compression level: 0 (store) to 9 (smallest). Levels 1 to 5 decompress fast; levels 6 to 9 are much
-    /// slower in both directions. The default is 5.</summary>
+    /// slower in both directions, except for prose and databases at level 6. The default is 5.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not between 0 and 9.</exception>
     public int Level
     {

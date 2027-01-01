@@ -18,7 +18,8 @@
 //!
 //! Levels 1 to 5 use a dictionary coder and decompress quickly. Levels 6 to 9 use
 //! context mixing: much smaller results, but compressing and decompressing take
-//! equally long (around half a megabyte per second and thread at level 7).
+//! equally long (around half a megabyte per second and thread at level 7). Level 6 is
+//! an exception for prose and databases, which it handles about ten times as fast.
 //!
 //! Data is stored in independent *frames* of up to 1 GiB. [`compress`] and
 //! [`decompress`] work in memory; [`compress_stream`] and [`decompress_stream`]

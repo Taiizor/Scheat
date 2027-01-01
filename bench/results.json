@@ -4,12 +4,275 @@
    "bytes": 93844383,
    "files": 2521,
    "results": {
+    "7z -mx=9": {
+     "compress": 24.947026133999316,
+     "compress_mem": 689.53125,
+     "decompress": 1.1740583179998794,
+     "decompress_mem": 103.02734375,
+     "size": 21289105
+    },
+    "7z -mx=9 -md=512m": {
+     "compress": 23.088007543000458,
+     "compress_mem": 833.41015625,
+     "decompress": 1.2140039240002807,
+     "decompress_mem": 102.96875,
+     "size": 21289334
+    },
+    "rar -m5 -md512m": {
+     "compress": 9.337089892000222,
+     "compress_mem": 1351.71875,
+     "decompress": 0.6675019559997963,
+     "decompress_mem": 91.57421875,
+     "size": 27297300
+    },
+    "scheat -3": {
+     "compress": 8.73917284900017,
+     "compress_mem": 307.0234375,
+     "decompress": 1.3472468990003108,
+     "decompress_mem": 173.1171875,
+     "size": 24100472
+    },
+    "scheat -5": {
+     "compress": 17.075865494000027,
+     "compress_mem": 824.0546875,
+     "decompress": 1.2334270070005005,
+     "decompress_mem": 215.90234375,
+     "size": 21478291
+    },
+    "scheat -7": {
+     "compress": 30.843680414998744,
+     "compress_mem": 1230.03515625,
+     "decompress": 40.006149470998935,
+     "decompress_mem": 1058.75390625,
+     "size": 17463247
+    },
+    "xz -9e": {
+     "compress": 57.15699581800072,
+     "compress_mem": 786.5390625,
+     "decompress": 1.3685201500002222,
+     "decompress_mem": 180.91015625,
+     "size": 22517224
+    },
+    "zpaq -m5": {
+     "compress": 267.6858182629994,
+     "compress_mem": 1231.29296875,
+     "decompress": 231.84302400200067,
+     "decompress_mem": 1182.47265625,
+     "size": 19359293
+    },
     "zstd -19 --long=27": {
      "compress": 34.6540621639997,
      "compress_mem": 292.26953125,
      "decompress": 0.23784114199952455,
      "decompress_mem": 97.51171875,
      "size": 25125537
+    }
+   }
+  },
+  "Node.js (macOS, ARM64)": {
+   "bytes": 183549894,
+   "files": 4882,
+   "results": {
+    "7z -mx=9": {
+     "compress": 33.665354959999604,
+     "compress_mem": 695.3203125,
+     "decompress": 1.4085823969999183,
+     "decompress_mem": 196.74609375,
+     "size": 23675070
+    },
+    "7z -mx=9 -md=512m": {
+     "compress": 34.129854915998294,
+     "compress_mem": 1171.6328125,
+     "decompress": 1.4115446159994463,
+     "decompress_mem": 196.74609375,
+     "size": 23650894
+    },
+    "rar -m5 -md512m": {
+     "compress": 9.85903828499977,
+     "compress_mem": 1354.0859375,
+     "decompress": 0.9008948620012234,
+     "decompress_mem": 196.74609375,
+     "size": 40353486
+    },
+    "scheat -3": {
+     "compress": 9.764720468001542,
+     "compress_mem": 327.72265625,
+     "decompress": 1.4423248960010824,
+     "decompress_mem": 161.26171875,
+     "size": 27885967
+    },
+    "scheat -5": {
+     "compress": 20.783508769000036,
+     "compress_mem": 982.5078125,
+     "decompress": 1.3355944840004668,
+     "decompress_mem": 455.1015625,
+     "size": 24488748
+    },
+    "scheat -7": {
+     "compress": 37.675094276999516,
+     "compress_mem": 1336.0703125,
+     "decompress": 43.53208761099995,
+     "decompress_mem": 1101.53515625,
+     "size": 19921246
+    },
+    "xz -9e": {
+     "compress": 96.8106537879994,
+     "compress_mem": 882.66796875,
+     "decompress": 1.5270231529993907,
+     "decompress_mem": 273.61328125,
+     "size": 24614560
+    },
+    "zpaq -m5": {
+     "compress": 193.1568777169996,
+     "compress_mem": 1720.8203125,
+     "decompress": 194.38740401999894,
+     "decompress_mem": 1698.27734375,
+     "size": 21487790
+    },
+    "zstd -19 --long=27": {
+     "compress": 30.488386699998955,
+     "compress_mem": 467.68359375,
+     "decompress": 0.33193984600075055,
+     "decompress_mem": 196.74609375,
+     "size": 28317030
+    }
+   }
+  },
+  "Qt for Python (Windows, x64)": {
+   "bytes": 192819616,
+   "files": 2264,
+   "results": {
+    "7z -mx=9": {
+     "compress": 72.23261270399962,
+     "compress_mem": 714.62890625,
+     "decompress": 2.447005856999567,
+     "decompress_mem": 159.26171875,
+     "size": 43582421
+    },
+    "7z -mx=9 -md=512m": {
+     "compress": 61.22748863400011,
+     "compress_mem": 1180.8125,
+     "decompress": 2.4565650339991407,
+     "decompress_mem": 159.1796875,
+     "size": 43498061
+    },
+    "rar -m5 -md512m": {
+     "compress": 12.995813802999692,
+     "compress_mem": 568.05078125,
+     "decompress": 1.4792057929998919,
+     "decompress_mem": 129.92578125,
+     "size": 58292037
+    },
+    "scheat -3": {
+     "compress": 34.08160318299997,
+     "compress_mem": 401.5625,
+     "decompress": 6.634623134999856,
+     "decompress_mem": 237.37890625,
+     "size": 43482292
+    },
+    "scheat -5": {
+     "compress": 48.20777534700028,
+     "compress_mem": 1037.58203125,
+     "decompress": 5.238220705999993,
+     "decompress_mem": 589.4765625,
+     "size": 38682029
+    },
+    "scheat -7": {
+     "compress": 84.36758486299914,
+     "compress_mem": 1470.8046875,
+     "decompress": 68.59578366599999,
+     "decompress_mem": 1200.453125,
+     "size": 30064028
+    },
+    "xz -9e": {
+     "compress": 156.50154015800035,
+     "compress_mem": 904.82421875,
+     "decompress": 2.9913961809998,
+     "decompress_mem": 295.8046875,
+     "size": 45301468
+    },
+    "zpaq -m5": {
+     "compress": 263.77551460999985,
+     "compress_mem": 2553.46484375,
+     "decompress": 262.182047237,
+     "decompress_mem": 2494.1015625,
+     "size": 39795806
+    },
+    "zstd -19 --long=27": {
+     "compress": 44.746626244000254,
+     "compress_mem": 491.1953125,
+     "decompress": 0.368979441999727,
+     "decompress_mem": 132.71875,
+     "size": 50232453
+    }
+   }
+  },
+  "Rust compiler (Linux, x64)": {
+   "bytes": 328475005,
+   "files": 40,
+   "results": {
+    "7z -mx=9": {
+     "compress": 144.82488980800008,
+     "compress_mem": 801.38671875,
+     "decompress": 4.842529760000616,
+     "decompress_mem": 223.06640625,
+     "size": 68722635
+    },
+    "7z -mx=9 -md=512m": {
+     "compress": 156.14425494100033,
+     "compress_mem": 1694.9453125,
+     "decompress": 3.635090236000906,
+     "decompress_mem": 219.91015625,
+     "size": 65376705
+    },
+    "rar -m5 -md512m": {
+     "compress": 41.09762125499947,
+     "compress_mem": 2374.6640625,
+     "decompress": 1.7774682399995072,
+     "decompress_mem": 196.74609375,
+     "size": 78288474
+    },
+    "scheat -3": {
+     "compress": 25.264099936999628,
+     "compress_mem": 341.5859375,
+     "decompress": 2.673760380999738,
+     "decompress_mem": 187.18359375,
+     "size": 79252260
+    },
+    "scheat -5": {
+     "compress": 51.564217753000776,
+     "compress_mem": 1096.66796875,
+     "decompress": 2.688328140999147,
+     "decompress_mem": 633.05859375,
+     "size": 66765123
+    },
+    "scheat -7": {
+     "compress": 90.76060597799915,
+     "compress_mem": 1564.12890625,
+     "decompress": 91.83522828599962,
+     "decompress_mem": 1233.796875,
+     "size": 54948384
+    },
+    "xz -9e": {
+     "compress": 186.2675197640001,
+     "compress_mem": 1733.8515625,
+     "decompress": 3.3646620759991492,
+     "decompress_mem": 486.609375,
+     "size": 75787988
+    },
+    "zpaq -m5": {
+     "compress": 328.26127704699866,
+     "compress_mem": 3333.1328125,
+     "decompress": 318.3955489840009,
+     "decompress_mem": 3171.02734375,
+     "size": 67994242
+    },
+    "zstd -19 --long=27": {
+     "compress": 86.08373256599953,
+     "compress_mem": 731.4921875,
+     "decompress": 0.6690626769996015,
+     "decompress_mem": 196.74609375,
+     "size": 83791863
     }
    }
   }
@@ -114,7 +377,7 @@
   "silesia/x-ray": 8474240,
   "silesia/xml": 5345280
  },
- "memory_floor": 21.4296875,
+ "memory_floor": 22.015625,
  "sizes": {
   "7z LZMA2 ultra": {
    "everyday/audio-wav/speech2_mono_44100.wav": 2897555,
@@ -1990,186 +2253,186 @@
  "speed": {
   "7z LZMA2 ultra": {
    "bytes": 31775602,
-   "compress": 1.7844245475611549,
-   "compress_mem": 125.4765625,
-   "decompress": 76.11785255113291,
-   "decompress_mem": 21.5625,
+   "compress": 2.15070748429767,
+   "compress_mem": 125.6640625,
+   "decompress": 77.75251599598974,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "7z PPMd ultra": {
    "bytes": 31775602,
-   "compress": 3.867094909305408,
-   "compress_mem": 247.078125,
-   "decompress": 3.541740535450739,
+   "compress": 4.657397136501372,
+   "compress_mem": 247.1328125,
+   "decompress": 4.438415498243392,
    "decompress_mem": 246.19140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "brotli -11": {
    "bytes": 31775602,
-   "compress": 0.587499618894443,
+   "compress": 0.5884150478464082,
    "compress_mem": 132.1640625,
-   "decompress": 273.2143138865956,
-   "decompress_mem": 21.5625,
+   "decompress": 288.34282576506484,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "bzip2 -9": {
    "bytes": 31775602,
-   "compress": 15.313186530847034,
-   "compress_mem": 21.5625,
-   "decompress": 28.10197129644283,
-   "decompress_mem": 21.5625,
+   "compress": 15.700515291627935,
+   "compress_mem": 22.140625,
+   "decompress": 28.27707224799637,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "bzip3": {
    "bytes": 31775602,
-   "compress": 9.857634936209145,
-   "compress_mem": 283.36328125,
-   "decompress": 8.389181735645954,
+   "compress": 10.693471664465706,
+   "compress_mem": 283.37890625,
+   "decompress": 10.14845631510337,
    "decompress_mem": 283.31640625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "gzip -9": {
    "bytes": 31775602,
    "compress": 16.848914104305283,
-   "compress_mem": 21.5625,
+   "compress_mem": 22.015625,
    "decompress": 170.97033579607893,
-   "decompress_mem": 21.5625,
+   "decompress_mem": 22.015625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "lz4 -12": {
    "bytes": 31775602,
-   "compress": 18.145163035693727,
-   "compress_mem": 21.5625,
-   "decompress": 653.365299069929,
-   "decompress_mem": 21.5625,
+   "compress": 18.473892647371642,
+   "compress_mem": 22.140625,
+   "decompress": 698.1196779972413,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "rar -m5": {
    "bytes": 31775602,
-   "compress": 2.7700585324849376,
+   "compress": 4.355057697781888,
    "compress_mem": 320.69921875,
-   "decompress": 194.50414719467088,
-   "decompress_mem": 21.6875,
+   "decompress": 205.64226778754374,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -0": {
    "bytes": 31775602,
-   "compress": 353.04176801667995,
-   "compress_mem": 31.25,
-   "decompress": 468.1960900400732,
-   "decompress_mem": 21.6875,
+   "compress": 489.4717054459066,
+   "compress_mem": 31.328125,
+   "decompress": 621.5993657006879,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -1": {
    "bytes": 31775602,
-   "compress": 14.867163894932077,
-   "compress_mem": 44.09765625,
-   "decompress": 34.616383990237686,
-   "decompress_mem": 30.40625,
+   "compress": 16.286287573399623,
+   "compress_mem": 44.1484375,
+   "decompress": 35.654466051421444,
+   "decompress_mem": 30.46484375,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -2": {
    "bytes": 31775602,
-   "compress": 6.542283066334251,
-   "compress_mem": 56.21484375,
-   "decompress": 38.82636444778909,
-   "decompress_mem": 29.90234375,
+   "compress": 10.548905144921655,
+   "compress_mem": 56.1875,
+   "decompress": 39.5735395064234,
+   "decompress_mem": 29.87890625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -3": {
    "bytes": 31775602,
-   "compress": 3.576513953115082,
-   "compress_mem": 79.09375,
-   "decompress": 40.9993546521093,
-   "decompress_mem": 24.578125,
+   "compress": 4.868164632677261,
+   "compress_mem": 81.02734375,
+   "decompress": 41.74891424703355,
+   "decompress_mem": 24.6640625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -4": {
    "bytes": 31775602,
-   "compress": 1.6389325850941885,
-   "compress_mem": 118.1640625,
-   "decompress": 40.467381389488786,
-   "decompress_mem": 24.2421875,
+   "compress": 2.7202556449379265,
+   "compress_mem": 120.8359375,
+   "decompress": 43.124177966461275,
+   "decompress_mem": 24.1796875,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -5": {
    "bytes": 31775602,
-   "compress": 1.2972557707870056,
-   "compress_mem": 121.28515625,
-   "decompress": 41.00951666944056,
+   "compress": 2.1068815471427618,
+   "compress_mem": 123.72265625,
+   "decompress": 44.634334527033865,
    "decompress_mem": 24.1171875,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -6": {
    "bytes": 31775602,
-   "compress": 0.9448933469198858,
-   "compress_mem": 284.17578125,
-   "decompress": 0.9458134945188318,
-   "decompress_mem": 263.5703125,
+   "compress": 1.4762359358144368,
+   "compress_mem": 290.06640625,
+   "decompress": 1.4681719085443756,
+   "decompress_mem": 268.4375,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -7": {
    "bytes": 31775602,
-   "compress": 0.7065238374988609,
-   "compress_mem": 396.671875,
-   "decompress": 0.7319821617832452,
-   "decompress_mem": 389.12109375,
+   "compress": 0.9293313599554618,
+   "compress_mem": 402.390625,
+   "decompress": 0.947653716365645,
+   "decompress_mem": 396.390625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -8": {
    "bytes": 31775602,
-   "compress": 0.6191635448746237,
-   "compress_mem": 686.515625,
-   "decompress": 0.60672743263003,
-   "decompress_mem": 680.84375,
+   "compress": 0.9251624502738859,
+   "compress_mem": 724.54296875,
+   "decompress": 0.8988514611479699,
+   "decompress_mem": 718.39453125,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "scheat -9": {
    "bytes": 31775602,
-   "compress": 0.45060732656551183,
-   "compress_mem": 949.27734375,
-   "decompress": 0.4953049946940605,
-   "decompress_mem": 940.890625,
+   "compress": 0.7624579972855124,
+   "compress_mem": 963.515625,
+   "decompress": 0.7202279388504934,
+   "decompress_mem": 948.203125,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "xz -9e": {
    "bytes": 31775602,
-   "compress": 1.3141370358137556,
-   "compress_mem": 153.16015625,
-   "decompress": 71.69373669336625,
-   "decompress_mem": 21.5625,
+   "compress": 1.580312937597928,
+   "compress_mem": 153.1640625,
+   "decompress": 75.69820143177074,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "zpaq -m5": {
    "bytes": 31775602,
-   "compress": 0.36039685967246365,
+   "compress": 0.48710229039477304,
    "compress_mem": 304.18359375,
-   "decompress": 0.2986319999729117,
+   "decompress": 0.49975040829169093,
    "decompress_mem": 302.6640625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "zstd -19": {
    "bytes": 31775602,
-   "compress": 1.8585437591082983,
+   "compress": 2.1872376527616346,
    "compress_mem": 96.76953125,
    "decompress": 466.22994330415247,
-   "decompress_mem": 21.5625,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "zstd -22 long": {
    "bytes": 31775602,
-   "compress": 1.8327762351313683,
-   "compress_mem": 273.703125,
-   "decompress": 503.7972273277139,
-   "decompress_mem": 21.5625,
+   "compress": 1.9925832746210852,
+   "compress_mem": 273.93359375,
+   "decompress": 520.8576805411499,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   },
   "zstd -3": {
    "bytes": 31775602,
-   "compress": 176.6120949431173,
-   "compress_mem": 21.5625,
-   "decompress": 590.5175988075005,
-   "decompress_mem": 21.5625,
+   "compress": 188.6200852819687,
+   "compress_mem": 22.140625,
+   "decompress": 647.5995767594037,
+   "decompress_mem": 22.140625,
    "set": "silesia/dickens,silesia/ooffice,silesia/osdb,silesia/xml"
   }
  },

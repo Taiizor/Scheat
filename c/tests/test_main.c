@@ -222,6 +222,19 @@ static void test_vectors(void) {
         }
         free(b.b);
     }
+    /* small blocks of sorted text */
+    static const char *const sorted[] = { "sorted.scheat", "sorted_small.scheat" };
+    Blob text = load("samples", "english.txt");
+    for (int i = 0; i < 2; i++) {
+        Blob a = load("extra", sorted[i]);
+        uint8_t *d;
+        size_t dn;
+        const int r = scheat_decompress_alloc(&d, &dn, a.b, a.n, NULL);
+        CHECK(!r && dn == (i ? 20001 : text.n) && !memcmp(d, text.b, dn), "%s: %s", sorted[i], scheat_strerror(r));
+        if (!r) scheat_free(d);
+        free(a.b);
+    }
+    free(text.b);
     /* archives of earlier versions must stay readable */
     static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7", "arm64.elf", "3", "machine.bin", "7", "copies.gz", "7",
                                        "mixed.bin", "6", "opcodes.bin", "9", "tables.bin", "7", "photo.bmp", "6" };

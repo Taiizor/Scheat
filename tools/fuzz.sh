@@ -7,7 +7,7 @@ SECONDS_EACH=$2
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p corpus/decompress corpus/roundtrip findings
 find "$ROOT/testdata/vectors" -name '*.scheat' -size -20k -exec cp {} corpus/decompress/ \;
-cp "$ROOT/testdata/extra/copies.scheat" corpus/decompress/
+cp "$ROOT"/testdata/extra/copies.scheat "$ROOT"/testdata/extra/sorted*.scheat corpus/decompress/
 for f in "$ROOT"/testdata/samples/*; do
     for level in 2 5 6; do # the first byte of an input selects the level
         { printf '%b' "\\0$level"; head -c 9000 "$f"; } > "corpus/roundtrip/$level-$(basename "$f")"

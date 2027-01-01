@@ -151,7 +151,7 @@ void bwt_code(Env *e, Rc *c, u8 *t, size_t n) {
  * so the result leaves that row out. row[k] is the one of the suffix at k * part_size(n). */
 #define STEP 4096u                                      /* divides a segment and a part */
 static size_t part_size(size_t n) { return n / (BWT_ROWS * STEP) * STEP; }
-u64 bwt_memory(u64 n) { return 4 * n + (BWT_SECTION + 2) * (u64)SEG; }
+u64 bwt_memory(u64 n) { return 4 * n + 130 * (u64)SEG; }   /* the rows, or a section and its model */
 
 void bwt_sort(Env *e, const u8 *s, size_t n, u8 *t, u32 row[BWT_ROWS]) {
     i32 *sa = sch_alloc_raw(e, n * sizeof(i32));

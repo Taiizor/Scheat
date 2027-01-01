@@ -237,11 +237,12 @@ void analyse(Env *e, int threads, Analysis *A) {
  * with what the fastest level makes of it, which rules out programs. Then a piece is coded with both; similar
  * neighbours share the answer. */
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-#define TEXT_MIN TRIAL
+#define TEXT_MIN 1u                                     /* for small inputs, too */
+#define TRIAL 1u
 #else
 #define TEXT_MIN 64u                                    /* segments: with less, the mixer needs less space */
-#endif
 #define TRIAL 8u                                        /* segments */
+#endif
 typedef struct { u32 sorted, ratio, like; int yes; } Trial;     /* bytes; compared with level 1, in percent; who is tested instead */
 typedef struct { const Analysis *a; const u32 *seg; size_t cnt; Trial *trial; int full, tab_bits, err; } Trials;
 /* Bytes that n segments in the middle of a chunk need if they are sorted. What they contain is left in s */
@@ -273,7 +274,7 @@ static void compare_with_lz(void *ctx, int j) {
     Rc *c = sch_alloc(e, sizeof *c);
     size_t n;
     const u32 *seg;
-    r->sorted = sorted_size(e, t, j, TRIAL / 2, s, &n, &seg);
+    r->sorted = sorted_size(e, t, j, (TRIAL + 1) / 2, s, &n, &seg);
     rc_start_enc(c, e);
     lz_encode(e, c, s, n, 1);
     rc_finish(c);

@@ -6,13 +6,18 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+## [1.4.0]
+
+Levels 6 to 9 become faster on most computers, without any other change: the output is byte for byte the same as
+that of version 1.3, and both versions read each other's archives.
+
 ### Changed
 
-- C library and command line tool: levels 6 to 9 are 17 to 26 % faster in both directions on x86-64 processors with
-  AVX2 (from 2013 on), measured on an Intel and an AMD processor. This includes the Windows version, which did not
-  use AVX2 before. The output is the same, and existing archives are decompressed faster, too. Nothing changes on
-  ARM64.
+- C library and command line tool: on x86-64 processors with AVX2 (most of those made since 2013), levels 6 to 9
+  decompress 17 to 26 % faster and compress 14 to 29 % faster. This was measured on an Intel and an AMD processor. The
+  Windows version did not use AVX2 before; now it does. Existing archives are decompressed faster, too.
 - C#: level 7 is about 20 % faster on the same processors, levels 6 and 9 a little.
+- Nothing changes on ARM64, and in the Rust and Go implementations.
 
 ## [1.3.0]
 
@@ -80,7 +85,8 @@ First release. Format version 1.
 - Native implementations in Rust, Go and C# that produce identical files.
 - Format specification, test vectors, fuzzers and a reproducible benchmark.
 
-[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Taiizor/Scheat/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Taiizor/Scheat/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Taiizor/Scheat/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Taiizor/Scheat/compare/v1.0.0...v1.1.0

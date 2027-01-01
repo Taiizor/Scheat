@@ -18,7 +18,7 @@ that of version 1.3, and both versions read each other's archives.
 
   | | less time |
   |---|---|
-  | Linux, x86-64 (Intel, AMD) | 23 to 39 % |
+  | Linux, x86-64 (Intel, AMD) | 23 to 42 % |
   | Linux, ARM64 | 18 to 31 % |
   | Windows, x86-64 (AMD) | 11 to 20 % |
   | macOS, ARM64 | no change |
@@ -30,8 +30,9 @@ that of version 1.3, and both versions read each other's archives.
 
 ### Fixed
 
-- On Linux, the C library asks the system for large memory pages again. They were left out without notice when it was
-  built with CMake, as all released programs were. This is the gain on ARM64, and about half of it on x86-64.
+- On Linux, the C library now asks the system for large memory pages in every build. The code for this was left out
+  without notice when building with CMake, as for all programs released so far. This is the whole gain on ARM64, and
+  about half of it on x86-64.
 
 ## [1.3.0]
 

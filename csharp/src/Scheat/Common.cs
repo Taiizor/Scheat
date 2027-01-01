@@ -492,6 +492,26 @@ internal sealed unsafe class Rc
         else EncBit(p1, bit);
         return bit;
     }
+    /// <summary>Same, without branches that depend on the bit: for models whose bits are hard to guess.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int BitEven(uint p1, int bit)
+    {
+        if (Mode == DRY) { Cost += CostOf(p1, bit); return bit; }
+        ulong bound = (_range >> 16) * p1, rest = _range - bound;
+        if (Mode == DEC) bit = _code < bound ? 1 : 0;
+        ulong zero = (ulong)bit - 1, more = bound & zero;               /* zero: all ones if the bit is 0 */
+        _range = bound ^ ((bound ^ rest) & zero);
+        if (Mode == DEC)
+        {
+            _code -= more;
+            if (_range < 1ul << 32) { _range <<= 32; _code = _code << 32 | Next32(); }
+            return bit;
+        }
+        _low += more;
+        if (_low < more) Carry();
+        if (_range < 1ul << 32) Flush32();
+        return bit;
+    }
     /// <summary>Same, with the mode (ENC or DEC) known at compile time.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int BitM<TMode>(uint p1, int bit) where TMode : struct, IRcMode

@@ -6,6 +6,14 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- C library and command line tool: levels 6 to 9 are 17 to 26 % faster in both directions on x86-64 processors with
+  AVX2 (from 2013 on), measured on an Intel and an AMD processor. This includes the Windows version, which did not
+  use AVX2 before. The output is the same, and existing archives are decompressed faster, too. Nothing changes on
+  ARM64.
+- C#: level 7 is about 20 % faster on the same processors, levels 6 and 9 a little.
+
 ## [1.3.0]
 
 Programs become smaller again: those for ARM64 at all levels, and all at levels 6 to 9. The four whole

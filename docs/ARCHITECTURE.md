@@ -21,7 +21,7 @@ input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── gr
 | Uncompressed pictures and sound | `media.c` | `media.rs` | `media.go` | `Media.cs` |
 | Choosing a model per segment | `analyse.c` | `analyse.rs` | `analyse.go` | `Analyse.cs` |
 | Dictionary coder (levels 1-5) | `lz.c` | `lz.rs` | `lz.go` | `Lz.cs` |
-| Context mixing (levels 6-9) | `mix.c`, `mix_code.inc` | `mix.rs` | `mix.go` | `Mix.cs` |
+| Context mixing (levels 6-9) | `mix.c`, `mix_code.inc`, with AVX2 `mix_avx2.c`, `mix_avx2.inc` | `mix.rs` | `mix.go` | `Mix.cs`, `MixAvx2.cs` |
 | Contexts for machine code | `code.h`, `mix_code.inc` | `code.rs` | `code.go` | `Code.cs` |
 | Signal coder | `sampled.c`, `rls.h` | `sampled.rs`, `rls.rs` | `sampled.go`, `rls.go` | `Sampled.cs`, `Rls.cs` |
 | Tables, coder, checksums | `common.c`, `common.h` | `common.rs` | `common.go` | `Common.cs` |

@@ -14,7 +14,7 @@ namespace Scheat;
 /// <summary>Context mixing model for text, code, tables, executables and pixels. Parameter of a segment: 0 text,
 /// 1 binary, 2..16383 records of that many bytes, Pix.PAR(row, class) for 8-bit pixels, or PAR_X86 and PAR_ARM64 for
 /// machine code without its addresses.</summary>
-internal sealed unsafe class Mix
+internal sealed unsafe partial class Mix
 {
     private const int MIX_CTX = 14, MIX_IN = 32, MATCH_MIN = 6, APM_BINS = 25;
 
@@ -34,11 +34,12 @@ internal sealed unsafe class Mix
     private const int W_FINAL = W_STATE + 4 * 4 * 256 * MIX_IN;     /* int [4][1024][4] */
     private const int APM1 = W_FINAL + 4 * 4 * 1024 * 4;            /* int [65536][APM_BINS]: 22-bit probabilities */
     private const int APM2 = APM1 + 4 * 65536 * APM_BINS;           /* int [65536][APM_BINS] */
-    private const int ORDER0 = APM2 + 4 * 65536 * APM_BINS;         /* uint [256] */
-    private const int IR = ORDER0 + 4 * 256;                        /* Rls [4] */
+    private const int ORDER0 = APM2 + 4 * 65536 * APM_BINS;         /* uint [256], or with AVX2 17 buckets */
+    private const int SCRATCH = ORDER0 + 17 * BUCKET;               /* see MixAvx2.cs */
+    private const int IR = SCRATCH + SCRATCH_SIZE;                        /* Rls [4] */
     private const int IERR = IR + 4 * Rls.SIZE;                     /* ushort [Pix.ERR] */
-    private const int IND = IERR + 2 * Pix.ERR;                     /* ushort [4][MIX_CTX + 1][256][4] */
-    private const int MM_P = IND + 2 * 4 * (MIX_CTX + 1) * 256 * 4; /* ushort [64] */
+    private const int IND = IERR + 2 * Pix.ERR;                     /* uint [4][MIX_CTX + 1][256][4]: stretch(p) << 16 | p */
+    private const int MM_P = IND + 4 * 4 * (MIX_CTX + 1) * 256 * 4; /* ushort [64] */
     private const int CORE_SIZE = MM_P + 2 * 64;
 
     private readonly Block _core, _mm;
@@ -66,6 +67,9 @@ internal sealed unsafe class Mix
         }
         return t;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint WithStretch(int p) => (uint)Stretch16(p) << 16 | (uint)p;
 
     private static int Contexts(int full) => full == 2 ? 14 : full != 0 ? 10 : 6;
     private static long TableBuckets(long bytes, int tabBits)
@@ -96,18 +100,18 @@ internal sealed unsafe class Mix
         _mmShift = 64 - mb;
         _mm = new Block(4L << mb);
         byte* m = _core.P;
-        for (int i = 0; i < 256; i++) ((uint*)(m + ORDER0))[i] = SLOT_NEW;
-        ushort* ind = (ushort*)(m + IND);
+        for (int i = 0; i < 17 * 16; i++) ((uint*)(m + ORDER0))[i] = SLOT_NEW;
+        uint* ind = (uint*)(m + IND);
         for (int h = 0; h < 256; h++)
         {                             /* start: share of ones in the history */
             int len = 0, ones = 0;
             while (h >> (len + 1) != 0) { ones += h >> len & 1; len++; }
-            ushort v = (ushort)(65535 * (10 * ones + 4) / (10 * len + 8));
+            uint v = WithStretch(65535 * (10 * ones + 4) / (10 * len + 8));
             for (int k = 0; k < 4 * (MIX_CTX + 1); k++) for (int q = 0; q < 4; q++) ind[(k * 256 + h) * 4 + q] = v;
         }
         for (int i = 0; i < 64; i++) ((ushort*)(m + MM_P))[i] = (ushort)(65535 - 20000 / (i + 1));
         int* w = (int*)(m + W_C0);
-        int bias = full == 2 ? 31 : full != 0 ? 19 : 15, start = full == 2 ? 7864 : full != 0 ? 9830 : 13107;
+        int bias = full == 2 ? 31 : full == 0 ? 15 : Avx2.IsSupported ? 23 : 19, start = full == 2 ? 7864 : full != 0 ? 9830 : 13107;
         for (int i = 0; i < W_FINAL / 4; i++) w[i] = i % MIX_IN == bias ? 0 : start;
         w = (int*)(m + W_FINAL);
         for (int i = 0; i < 4 * 1024; i++) for (int j = 0; j < 3; j++) w[i * 4 + j] = full != 0 ? 21845 : 32768;
@@ -225,6 +229,12 @@ internal sealed unsafe class Mix
         h = h & 255 | h >> 1 & 128;                                     /* above 255: (h & 127) | 128 */
         return (ushort)p | h << 16 | n << 24;
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void MapUpdate(uint* q, int y)
+    {
+        int p = (ushort)*q;
+        *q = WithStretch(p + ((y - p) >> 7));
+    }
     /* Every product is shifted before it is added: the order of the additions does not matter */
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Dot<TSet>(int* w, int* x) where TSet : struct, ISet
@@ -304,10 +314,10 @@ internal sealed unsafe class Mix
     /// <summary>What is known before the bits of a byte are coded.</summary>
     private struct ByteState
     {
-        public uint* H;                 /* [MIX_CTX]: hash of every context */
-        public uint** Tab;              /* [MIX_CTX] */
+        public uint* H;                 /* [16]: hash of every context */
+        public uint** Tab;              /* [16] */
         public uint** Cur;              /* [MIX_CTX]: scratch */
-        public ushort** Ip;             /* [MIX_CTX]: scratch */
+        public uint** Ip;               /* [MIX_CTX]: scratch */
         public int* In;                 /* [MIX_IN]: scratch */
         public int Mode, Na, Nord;      /* kind of data, active contexts, plain orders among them (they come first) */
         public uint Col, C1, O3, Expect;
@@ -326,20 +336,23 @@ internal sealed unsafe class Mix
         int mode = par >= PAR_CODE ? 4 : bpp != 0 ? 3 : par < 2 ? (int)par : 2; /* text, binary, records, pixels, code */
         X86Code? x86 = mode == 4 && (par & 4) == 0 ? new() : null;
         Arm64Code? arm = mode == 4 && (par & 4) != 0 ? new() : null;
-        uint** ptr = stackalloc uint*[3 * MIX_CTX];
-        uint* h = stackalloc uint[MIX_CTX];
+        uint** ptr = stackalloc uint*[3 * 16];
+        uint* h = stackalloc uint[16];
         long* off = stackalloc long[24];
         byte* inp = stackalloc byte[MIX_IN * 4 + 64];
         ByteState x = default;
         x.H = h;
         x.Tab = ptr;
-        x.Cur = ptr + MIX_CTX;
-        x.Ip = (ushort**)(ptr + 2 * MIX_CTX);
+        x.Cur = ptr + 16;
+        x.Ip = ptr + 2 * 16;
         x.In = (int*)(((nuint)inp + 63) & ~(nuint)63);
         x.Mode = mode;
         x.Na = TSet.FULL == 2 ? 14 : TSet.FULL == 0 ? 6 : mode != 0 ? 10 : 9;
         x.Nord = TSet.FULL != 0 ? (mode != 0 || TSet.FULL == 2 ? 6 : 5) : mode == 2 ? 2 : mode == 3 ? 6 : 4;
         for (int i = 0; i < _tab.Length; i++) x.Tab[i] = (uint*)_tab[i].P;
+        new Span<uint>(h, 16).Clear();
+        LaneState lanes = default;
+        if (Avx2.IsSupported) PrepareLanes<TSet>(ref x, out lanes);
         new Span<int>(x.In, MIX_IN).Clear();
         int noff = bpp != 0 ? Pix.Offsets(off, row, bpp) : 0, na = x.Na;
         long lim = a;                                               /* pixels: start of the image */
@@ -387,7 +400,8 @@ internal sealed unsafe class Mix
             x.C1 = c1;
             x.O3 = ((uint)c8 & 0xffffff) * 0x9E3779B1u >> 16;
 
-            uint ch = CodeByte<TSet>(c, ref x, c.Mode == Rc.DEC ? 0 : s[pos]);
+            int known = c.Mode == Rc.DEC ? 0 : s[pos];
+            uint ch = Avx2.IsSupported ? CodeByteAvx2<TSet>(c, ref x, ref lanes, known) : CodeByte<TSet>(c, ref x, known);
 
             /* ---- update the history ---- */
             if (c.Mode == Rc.DEC) s[pos] = (byte)ch;
@@ -544,12 +558,12 @@ internal sealed unsafe class Mix
         byte* m = _core.P;
         uint* h = x.H;
         uint** tab = x.Tab, cur = x.Cur;
-        ushort** ip = x.Ip;
+        uint** ip = x.Ip;
         int* inp = x.In;
         int mode = x.Mode, na = x.Na, nord = x.Nord, lr = x.Lr;
         int set = Math.Min(mode, 3);                                /* code borrows the weights for pixels */
         uint mask = _tabMask, expect = x.Expect;
-        ushort* ind = (ushort*)(m + IND) + set * (MIX_CTX + 1) * 256 * 4;
+        uint* ind = (uint*)(m + IND) + set * (MIX_CTX + 1) * 256 * 4;
         int* wbs = null;
         if (TSet.FULL != 0) wbs = mode >= 3 ? (int*)(m + W_PIX) + x.Col * 8 * MIX_IN : mode == 2 ? (int*)(m + W_COL) + (x.Col & 255) * 8 * MIX_IN : (int*)(m + W_C1) + x.C1 * 8 * MIX_IN;
         int* rows1 = (int*)(m + APM1) + ((mode == 3 ? x.Col : x.Near) << 8) * APM_BINS;
@@ -586,17 +600,17 @@ internal sealed unsafe class Mix
             for (int i = 0; i < na; i++)
             {
                 uint q = cur[i][node], n = q >> 24;
-                ushort* p2 = ind + ((((i << 8) | (int)(q >> 16 & 255)) << 2) | CountClass[n]);
+                uint* p2 = ind + ((((i << 8) | (int)(q >> 16 & 255)) << 2) | CountClass[n]);
                 ip[i] = p2;
                 inp[TSet.Lane1(i)] = (Stretch16((ushort)q) * Confidence[n]) >> 2;
-                inp[TSet.Lane2(i)] = n != 0 ? Stretch16(*p2) : 0;
+                inp[TSet.Lane2(i)] = n != 0 ? (int)*p2 >> 16 : 0;
                 if (i < nord && n != 0) seen = i + 1;
             }
             int mbit = expect != 0 && expect >> (b + 1) == c0 ? (int)(expect >> b) & 1 : -1;
             int ms = mbit < 0 ? 0 : x.Mq;
             uint* q0 = (uint*)(m + ORDER0) + c0;
             uint n0 = *q0 >> 24;
-            ushort* ip0 = ind + ((((MIX_CTX << 8) | (int)(*q0 >> 16 & 255)) << 2) | CountClass[n0]);
+            uint* ip0 = ind + ((((MIX_CTX << 8) | (int)(*q0 >> 16 & 255)) << 2) | CountClass[n0]);
             if (mode == 3)
             {
                 int v = (int)(c0 << (b + 1) & 255);
@@ -606,7 +620,7 @@ internal sealed unsafe class Mix
             else
             {
                 inp[TSet.LANE_O0] = (Stretch16((ushort)*q0) * Confidence[n0]) >> 2;
-                inp[TSet.LANE_O0 + 1] = n0 != 0 ? Stretch16(*ip0) : 0;
+                inp[TSet.LANE_O0 + 1] = n0 != 0 ? (int)*ip0 >> 16 : 0;
             }
             inp[TSet.LANE_O0 + 2] = mbit < 0 ? 0 : mbit != 0 ? Stretch16(*mmp) : -Stretch16(*mmp);
             inp[TSet.LANE_O0 + 3] = 77;
@@ -650,10 +664,10 @@ internal sealed unsafe class Mix
             {
                 uint* sl = cur[i] + node;
                 uint q = *sl;
-                if (q >> 24 != 0) { ushort* p2 = ip[i]; *p2 = (ushort)(*p2 + ((y - *p2) >> 7)); }
+                if (q >> 24 != 0) MapUpdate(ip[i], y);
                 *sl = SlotUpdate(q, bit, y);
             }
-            if (n0 != 0) *ip0 = (ushort)(*ip0 + ((y - *ip0) >> 7));
+            if (n0 != 0) MapUpdate(ip0, y);
             *q0 = SlotUpdate(*q0, bit, y);
             if (mbit >= 0) *mmp = (ushort)(*mmp + (((mbit == bit ? 65535 : 0) - *mmp) >> 7));
             c0 = c0 * 2 + (uint)bit;

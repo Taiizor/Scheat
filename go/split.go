@@ -22,22 +22,6 @@ const (
 	adrStreams
 )
 
-// opcodes that are often followed by a ModRM byte and an address. Bit 0:
-// one-byte opcodes, bit 1: after 0x0f.
-var opcodes = func() (op [256]uint8) {
-	for _, x := range "\x03\x0b\x23\x2b\x33\x38\x39\x3a\x3b\x63" {
-		op[x] |= 1
-	}
-	for _, x := range []byte{0x80, 0x81, 0x83, 0x85, 0x88, 0x89, 0x8a, 0x8b, 0x8d, 0xc6, 0xc7, 0xf6, 0xff} {
-		op[x] |= 1
-	}
-	for _, x := range []byte{0x10, 0x11, 0x12, 0x16, 0x28, 0x29, 0x2e, 0x2f, 0x54, 0x57, 0x58, 0x59, 0x5c, 0x5e, 0x6e, 0x6f, 0x7f,
-		0xaf, 0xb1, 0xb6, 0xb7, 0xbe, 0xbf, 0xc1, 0xef} {
-		op[x] |= 2
-	}
-	return op
-}()
-
 // follows: may an address follow the byte x, which comes after q and p? Returns
 // its stream (-1: no) and the context for the decision.
 func follows(q, p, x byte, x64 bool) (stream, ctx int) {
@@ -48,7 +32,7 @@ func follows(q, p, x byte, x64 bool) (stream, ctx int) {
 		return adrJumps, 256
 	case p == 0x0f && x&0xf0 == 0x80:
 		return adrJumps, 257
-	case x64 && x&0xc7 == 5 && (opcodes[p]&1 != 0 || q == 0x0f && opcodes[p]&2 != 0): // RIP-relative
+	case x64 && hasAddress(q, p, x): // RIP-relative
 		return adrData, 258 + int(p)
 	}
 	return -1, 0
@@ -143,6 +127,7 @@ func splitForward(threads int, b []byte, out, side *buf, h *hints) bool {
 	var adr [adrStreams]buf
 	var list buf
 	var ed []edit
+	var found []hint
 	t := make([]byte, 0, n+3)
 	done := 0
 	for k := 0; k < len(kind); {
@@ -182,6 +167,7 @@ func splitForward(threads int, b []byte, out, side *buf, h *hints) bool {
 		list.varint(uint64(first - (done+codeBlock-1)/codeBlock))
 		list.varint(uint64(k-first)<<1 | uint64(b2i(x64)))
 		ed = append(ed, edit{a, end - a, len(t) - before})
+		found = append(found, hint{a: before, end: len(t), kind: segGen, par: parX86 + uint32(b2i(x64))})
 		done = end
 	}
 	sum := 0
@@ -205,6 +191,8 @@ func splitForward(threads int, b []byte, out, side *buf, h *hints) bool {
 	side.put(c.out)
 	out.b = t
 	h.remap(ed)
+	h.h = append(h.h, found...)
+	h.sort()
 	return true
 }
 

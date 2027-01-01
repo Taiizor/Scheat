@@ -14,6 +14,7 @@ const (
 	flagArchive   = 1
 	flagStored    = 2
 	flagLayers    = 4       // has layers that versions before 1.2 do not know
+	flagCode      = 8       // has layer 6 or segments of machine code: since 1.3
 	transMax      = 1 << 31 // transformed data of one frame
 	sigGroup      = 1 << 20
 	maxGroups     = 256
@@ -39,6 +40,7 @@ const (
 	layerDedup
 	layerSplit
 	layerCopies
+	layerARM64
 )
 
 type level struct {
@@ -299,7 +301,7 @@ func getHeader(b []byte) (h header, err error) {
 	if uint16(le16(b[p:])) != uint16(xxh64(b[:p])) {
 		return h, ErrCorrupt
 	}
-	if h.flags&^(flagArchive|flagStored|flagLayers) != 0 { // features we do not know
+	if h.flags&^(flagArchive|flagStored|flagLayers|flagCode) != 0 { // features we do not know
 		return h, ErrVersion
 	}
 	if h.level > 9 || h.content > frameMax || h.memory > memoryMax || h.body < 8 {
@@ -383,7 +385,7 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 	// 1. transformations
 	var layers []layer
 	var h hints
-	cur, owned := src, false // never written unless `owned`
+	cur := src
 	scratch := uint64(0)
 	fresh := []span{{0, n}}
 	// the decoder refuses anything larger
@@ -395,22 +397,22 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 				break
 			}
 			layers = append(layers, layer{layerRecompress, len(cur), side.b})
-			cur, owned = t.b, true
+			cur = t.b
 		}
 	}
 	if L.signals {
 		h.scan(cur)
 		h.sort()
 	}
-	var side buf
-	if t := branchForward(cur, owned, &side); t != nil {
-		layers = append(layers, layer{layerBranch, len(cur), side.b})
-		cur = t
-	}
-	var code, codeSide buf
-	if splitForward(threads, cur, &code, &codeSide, &h) {
-		layers = append(layers, layer{layerSplit, len(cur), codeSide.b})
-		cur = code.b
+	for _, x := range []struct {
+		id      int
+		forward func(int, []byte, *buf, *buf, *hints) bool
+	}{{layerARM64, arm64Forward}, {layerSplit, splitForward}} { // machine code
+		var t, side buf
+		if x.forward(threads, cur, &t, &side, &h) {
+			layers = append(layers, layer{x.id, len(cur), side.b})
+			cur = t.b
+		}
 	}
 	if L.dedup {
 		var t, side buf
@@ -486,8 +488,15 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 		return storeFrame(src, o.level, flags)
 	}
 	for _, l := range layers {
-		if l.id >= layerSplit {
+		if l.id == layerARM64 {
+			flags |= flagCode
+		} else if l.id >= layerSplit {
 			flags |= flagLayers
+		}
+	}
+	for i, k := range p.kind {
+		if k == segGen && p.par[i] >= parCode {
+			flags |= flagCode
 		}
 	}
 	hd := header{level: o.level, flags: flags, content: uint64(n), body: total, memory: roundMiB(p.memory(uint64(n), layers, scratch))}
@@ -528,13 +537,15 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 	layers := make([]layer, nl)
 	sizes := make([]int, nl)
 	limit := content*64 + 64<<20 + seg
-	last := layerDedup
-	if h.flags&flagLayers != 0 {
-		last = layerCopies
-	}
 	for i := range layers {
 		id, org, sn := int(r.u8()), r.varint(), r.varint()
-		if id < layerRecompress || id > last || org > transMax || org > limit || sn > uint64(len(b)) || (i == 0 && org != content) {
+		need := 0
+		if id == layerARM64 {
+			need = flagCode
+		} else if id > layerDedup {
+			need = flagLayers
+		}
+		if id < layerRecompress || id > layerARM64 || h.flags&need != need || org > transMax || org > limit || sn > uint64(len(b)) || (i == 0 && org != content) {
 			corrupt()
 		}
 		layers[i], sizes[i] = layer{id: id, org: sizeInt(org)}, int(sn)
@@ -559,7 +570,7 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 				corrupt()
 			}
 			if kind == segGen {
-				if par > 65535 || (par>>14 != 0 && par&16383 < 32) {
+				if code := par >= parCode; code && (h.flags&flagCode == 0 || par >= parCode+8 || par&6 == 2) || !code && par>>14 != 0 && par&16383 < 32 {
 					corrupt()
 				}
 			} else if !sigParOK(kind, uint32(par)) {
@@ -652,6 +663,8 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 			dedupInverse(l.id, t, l.side, o)
 		case layerSplit:
 			splitInverse(t, l.side, o)
+		case layerARM64:
+			arm64Inverse(t, l.side, o)
 		default:
 			// not negative: the memory figure was checked above
 			recompressInverse(threads, t, l.side, o, h.memory<<20-content-layerMemory(layers, i, n))

@@ -183,7 +183,7 @@ func TestNested(t *testing.T) {
 
 // Archives of earlier versions must stay readable.
 func TestOldArchives(t *testing.T) {
-	for _, v := range []struct{ name, level string }{{"program.exe", "3"}, {"program.exe", "7"}, {"mixed.bin", "7"}} {
+	for _, v := range []struct{ name, level string }{{"program.exe", "3"}, {"program.exe", "7"}, {"mixed.bin", "7"}, {"arm64.elf", "3"}, {"machine.bin", "7"}, {"copies.gz", "7"}} {
 		out, err := Decompress(load(t, "old", v.name+"."+v.level+".scheat"), nil)
 		if err != nil || !bytes.Equal(out, load(t, "samples", v.name)) {
 			t.Errorf("%s, level %s: %v", v.name, v.level, err)
@@ -193,7 +193,7 @@ func TestOldArchives(t *testing.T) {
 
 // Damaged archives must be refused - never crash, hang or return wrong data.
 func TestDamage(t *testing.T) {
-	names := []string{"office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "extreme.jpg", "photo_rgba.png", "machine.bin", "copies.gz"}
+	names := []string{"office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "extreme.jpg", "photo_rgba.png", "machine.bin", "opcodes.bin", "arm64.bin", "copies.gz"}
 	if testing.Short() {
 		names = names[3:6]
 	}
@@ -253,7 +253,7 @@ func TestDamage(t *testing.T) {
 			g[i] = byte(r.Uint32())
 		}
 		copy(g, "SCHT\x17")
-		g[5] = byte(r.Uint32() & 7)
+		g[5] = byte(r.Uint32() & 15)
 		if _, err := Decompress(g, &DecompressOptions{Threads: 1, MaxOutput: 1 << 20}); err == nil {
 			t.Error("garbage accepted")
 		}
@@ -281,7 +281,7 @@ func TestDamagedCopies(t *testing.T) {
 // Damage behind the checksum of the header: the content of the frame is
 // changed and the checksums are recomputed, so that the decoder has to cope.
 func TestDamagedBody(t *testing.T) {
-	names := []string{"office.zip", "photo.png", "photo_prog.jpg", "extreme.jpg", "chart.gif", "mail.eml", "program.exe", "machine.bin", "mixed.bin", "stereo16.wav", "photo.bmp"}
+	names := []string{"office.zip", "photo.png", "photo_prog.jpg", "extreme.jpg", "chart.gif", "mail.eml", "program.exe", "machine.bin", "opcodes.bin", "arm64.bin", "mixed.bin", "stereo16.wav", "photo.bmp"}
 	if testing.Short() {
 		names = names[1:5]
 	}

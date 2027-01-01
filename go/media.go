@@ -12,6 +12,14 @@ import (
 // hints about uncompressed media, sorted by position once sort was called.
 type hints struct{ h []hint }
 
+// Parameters of machine code among the general segments; only in hints and for
+// context mixing.
+const (
+	parCode  = 65536       // and above
+	parX86   = parCode     // + 1: 64-bit
+	parARM64 = parCode | 4 // + position of the first instruction modulo 4
+)
+
 // edit is a change of the data: del bytes at `at` were replaced by ins bytes.
 type edit struct{ at, del, ins int }
 
@@ -45,11 +53,25 @@ func (h *hints) remap(ed []edit) {
 			shift += ed[k].ins - ed[k].del
 			k++
 		}
-		if k < len(ed) && ed[k].at < x.end { // touched: forget it
-			continue
+		if k < len(ed) && ed[k].at < x.end {
+			if x.par < parCode { // touched: forget it
+				continue
+			}
+			if ed[k].at < x.a { // but code stays code
+				x.a = ed[k].at + ed[k].ins
+			}
+			x.a += shift
+			for ; k < len(ed) && ed[k].at+ed[k].del <= x.end; k++ {
+				shift += ed[k].ins - ed[k].del
+			}
+			if k < len(ed) {
+				x.end = min(x.end, ed[k].at)
+			}
+			x.end += shift
+		} else {
+			x.a += shift
+			x.end += shift
 		}
-		x.a += shift
-		x.end += shift
 		out = append(out, x)
 	}
 	h.h = out

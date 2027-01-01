@@ -6,7 +6,8 @@ package scheat
 // Counterpart of c/src/mix.c and mix_code.inc.
 //
 // Parameter of a segment: 0 text, 1 binary, 2..16383 records of that many
-// bytes, or pixPar(row, class) for 8-bit pixels.
+// bytes, pixPar(row, class) for 8-bit pixels, or parX86 and parARM64 for machine
+// code without its addresses.
 //
 // Two representations differ from the C code to suit the Go compiler; the
 // numbers they stand for are the same:
@@ -321,7 +322,10 @@ type mixRun struct {
 	word          uint32
 	prev, prev2   uint32
 	line, line2   int
-	col           uint32
+	col, near     uint32 // selectors of the network and of the first probability map
+	x86           x86Parser
+	arm           *armState
+	par           uint32
 	ir            *rls
 	pd            float64
 	pd32, slope   int32
@@ -333,7 +337,15 @@ func (r *mixRun) contexts(pos int) {
 	s, h, c8, full := r.s, &r.h, r.c8, r.m.full
 	c4 := uint32(c8)
 	c1 := c4 & 255
+	r.near = c1
 	switch r.mode {
+	case 4:
+		if r.arm != nil {
+			r.col, r.near = r.arm.contexts(h, full, c4, (uint32(pos)-r.par)&3)
+		} else {
+			r.col = r.x86.contexts(h, full, c8)
+			r.near = r.col
+		}
 	case 0:
 		wh := r.word * 0x2F0B4C47
 		lc := pos - r.line
@@ -478,10 +490,15 @@ func (r *mixRun) contexts(pos int) {
 
 // code codes s[a, end); s[0, a) is what the model has seen so far.
 func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
-	r := &mixRun{m: m, s: s, row: int(par & 16383), bpp: pixBpp[par>>14&3], lim: a, c8: last8(s, a),
+	r := &mixRun{m: m, s: s, par: par, row: int(par & 16383), bpp: pixBpp[par>>14&3], lim: a, c8: last8(s, a),
 		word: m.word, prev: m.prev, prev2: m.prev2, line: m.line, line2: m.line2}
-	mode := 2
-	if r.bpp != 0 {
+	mode := 2 // text, binary, records, pixels, code
+	if par >= parCode {
+		mode, r.bpp = 4, 0
+		if par&4 != 0 {
+			r.arm = &armState{}
+		}
+	} else if r.bpp != 0 {
 		mode = 3
 		r.off = newPixOffsets(r.row, r.bpp)
 	} else if par < 2 {
@@ -494,7 +511,8 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		na = 9
 	}
 	r.na = na
-	nord := [3][4]int{{4, 4, 2, 6}, {5, 6, 6, 6}, {6, 6, 6, 6}}[full][mode] // plain orders come first
+	set := min(mode, 3)                                                              // code borrows the weights for pixels
+	nord := [3][5]int{{4, 4, 2, 6, 4}, {5, 6, 6, 6, 6}, {6, 6, 6, 6, 6}}[full][mode] // plain orders come first
 	mptr, mlen := m.mptr, m.mlen
 	dec := c.mode == rcDec
 	var tabs [16][]bucket
@@ -502,7 +520,7 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		tabs[i] = m.tab[i*(int(mask)+1) : (i+1)*(int(mask)+1)]
 	}
 	lanes, laneO0 := 2*nctx+4, 2*nctx
-	ind, wC0, wState, wFinal := &m.ind[mode], &m.wC0[mode], &m.wState[mode], &m.wFinal[mode]
+	ind, wC0, wState, wFinal := &m.ind[set], &m.wC0[set], &m.wState[set], &m.wFinal[set]
 
 	var (
 		in   [mixIn]int32      // mixer inputs
@@ -563,7 +581,7 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		var o3 uint32
 		if full != 0 {
 			switch mode {
-			case 3:
+			case 3, 4:
 				wbs = (*[8]weights)(m.wPix[col*8:])
 			case 2:
 				wbs = (*[8]weights)(m.wCol[(col&255)*8:])
@@ -572,7 +590,7 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 			}
 			o3 = (uint32(r.c8) & 0xffffff) * 0x9E3779B1 >> 16
 		}
-		o1 := c1
+		o1 := r.near
 		if mode == 3 {
 			o1 = col
 		}
@@ -733,6 +751,8 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		if mode == 3 {
 			m.ierr[pos&(pixErr-1)] = uint16(abs32(int32(ch) - int32(col)))
 			r.ir.update(float64(ch) - r.pd)
+		} else if mode == 4 && r.arm == nil {
+			r.x86.next(uint32(r.c8)>>8&255, c1, ch, par&1 != 0)
 		}
 		r.c8 = r.c8<<8 | uint64(ch)
 		if ch >= 'A' && ch <= 'Z' {

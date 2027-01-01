@@ -358,7 +358,7 @@ func (A *analysis) run(threads int) {
 		}
 		same, all := 0, 0
 		for k := max(i-4, 0); k <= i+4 && k < A.nseg; k++ {
-			if A.kind[k] == segGen && p[k] != 0 {
+			if A.kind[k] == segGen && p[k] != 0 && p[k] < parCode {
 				all++
 				if p[k] == p[i] {
 					same++

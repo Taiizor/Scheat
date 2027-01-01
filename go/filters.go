@@ -1,28 +1,25 @@
 package scheat
 
-// Branch filter for ARM64 executables, and removal of long repeats.
+// Removal of long repeats, and the branch filter of old archives.
 // Counterpart of c/src/filters.c.
 
 import (
 	"bytes"
 	"encoding/binary"
-	"slices"
 )
 
 // ---------- branch filter ----------
 //
-// Calls and jumps hold distances relative to their own position. Turned into
-// absolute targets, calls of the same function look the same everywhere.
+// Only for old archives: relative call targets were made absolute, in place.
+// Encoders used it for x86 before 1.2 and for ARM64 before 1.3; split.go and
+// arm64.go do this better now.
 
 const (
 	archX86   = 1
 	archARM64 = 2
 )
 
-type codeRegion struct{ a, len int }
-
-// x86Inverse is only for archives made before 1.2; now the split layer does this
-// better. The encoder walked backwards.
+// x86Inverse: the encoder walked backwards.
 func x86Inverse(p []byte) {
 	for i := 0; i <= len(p)-5; i++ {
 		q := p[i : i+5 : i+5]
@@ -33,129 +30,12 @@ func x86Inverse(p []byte) {
 		}
 	}
 }
-func filterARM64(p []byte, inverse bool) {
+func arm64OldInverse(p []byte) {
 	for i := 0; i+4 <= len(p); i += 4 {
-		v := le32(p[i:])
-		if v>>26 != 0x25 { // BL
-			continue
-		}
-		if inverse {
-			v -= uint32(i >> 2)
-		} else {
-			v += uint32(i >> 2)
-		}
-		binary.LittleEndian.PutUint32(p[i:], 0x25<<26|v&0x3ffffff)
-	}
-}
-
-// codeRegions finds the machine code in the ARM64 program that starts at p. It
-// may be cut off by the end of the data. Offsets read from the data are int64:
-// they may be anything up to 2^32.
-func codeRegions(p []byte) (out []codeRegion) {
-	const most = 96
-	m := int64(len(p))
-	add := func(off, ln int64) {
-		if off <= m {
-			out = append(out, codeRegion{int(off), int(min(ln, m-off))})
+		if v := le32(p[i:]); v>>26 == 0x25 { // BL
+			binary.LittleEndian.PutUint32(p[i:], 0x25<<26|(v-uint32(i>>2))&0x3ffffff)
 		}
 	}
-	u32 := func(o int64) int64 { return int64(le32(p[o:])) }
-	switch {
-	case p[0] == 'M' && p[1] == 'Z': // Windows: PE
-		pe := u32(60)
-		if pe < 64 || pe > 4096 || pe+24 > m || string(p[pe:pe+4]) != "PE\x00\x00" {
-			return nil
-		}
-		if le16(p[pe+4:]) != 0xaa64 {
-			return nil
-		}
-		ns, opt := int64(le16(p[pe+6:])), int64(le16(p[pe+20:]))
-		for k := int64(0); k < ns && k < 96 && len(out) < most; k++ {
-			s := pe + 24 + opt + 40*k
-			if s+40 > m {
-				break
-			}
-			if u32(s+36)&0x20 != 0 { // IMAGE_SCN_CNT_CODE
-				add(u32(s+20), u32(s+16))
-			}
-		}
-	case string(p[:4]) == "\x7fELF" && p[5] == 1: // Linux and others: little-endian ELF
-		if le16(p[18:]) != 183 {
-			return nil
-		}
-		// offsets of the fields in the 32-bit and the 64-bit format
-		phAt, esAt, cntAt, flagsAt, offAt, lenAt := int64(28), int64(42), int64(44), int64(24), int64(4), int64(16)
-		if p[4] == 2 {
-			phAt, esAt, cntAt, flagsAt, offAt, lenAt = 32, 54, 56, 4, 8, 32
-		}
-		ph, es, cnt := u32(phAt), int64(le16(p[esAt:])), int64(le16(p[cntAt:]))
-		for k := int64(0); k < cnt && k < 64 && len(out) < most; k++ {
-			s := ph + es*k
-			if es < 32 || s+56 > m {
-				break
-			}
-			if u32(s) == 1 && u32(s+flagsAt)&1 != 0 { // PT_LOAD, executable
-				add(u32(s+offAt), u32(s+lenAt))
-			}
-		}
-	case le32(p) == 0xfeedfacf: // macOS: 64-bit Mach-O
-		if u32(4) != 0x0100000c {
-			return nil
-		}
-		cmds := u32(16)
-		s := int64(32)
-		for k := int64(0); k < cmds && k < 64 && len(out) < most; k++ {
-			if s+72 > m {
-				break
-			}
-			l := u32(s + 4)
-			if u32(s) == 0x19 && string(p[s+8:s+15]) == "__TEXT\x00" {
-				add(u32(s+40), u32(s+48))
-			}
-			if l < 8 || l > m-s {
-				break
-			}
-			s += l
-		}
-	}
-	return out
-}
-
-// branchForward returns the filtered data, or nil if there is nothing to do. It
-// works in place if the data is owned; otherwise on a copy.
-func branchForward(b []byte, owned bool, side *buf) []byte {
-	end, regions := 0, uint64(0)
-	var list buf
-	for i := 0; i+256 < len(b); {
-		skip := 0
-		if (b[i] == 'M' && b[i+1] == 'Z') || (b[i] == 0x7f && b[i+1] == 'E') || (b[i] == 0xcf && b[i+1] == 0xfa) {
-			c := codeRegions(b[i:])
-			for _, x := range c {
-				skip = max(skip, x.a+x.len)
-			}
-			for _, x := range c {
-				x.a += i
-				if x.a < end || x.len < 64 { // regions must be ordered and disjoint
-					continue
-				}
-				if !owned { // never touch the caller's data
-					b, owned = slices.Clone(b), true
-				}
-				filterARM64(b[x.a:x.a+x.len], false)
-				list.varint(uint64(x.a - end))
-				list.varint(uint64(x.len)<<2 | archARM64)
-				end = x.a + x.len
-				regions++
-			}
-		}
-		i += max(skip, 1)
-	}
-	if regions == 0 {
-		return nil
-	}
-	side.varint(regions)
-	side.put(list.b)
-	return b
 }
 func branchInverse(b, side []byte) {
 	r := rd{b: side}
@@ -172,7 +52,7 @@ func branchInverse(b, side []byte) {
 		case archX86:
 			x86Inverse(b[a:end])
 		case archARM64:
-			filterARM64(b[a:end], true)
+			arm64OldInverse(b[a:end])
 		default:
 			corrupt()
 		}
@@ -241,6 +121,9 @@ func (m *copyModel) code(c *rc, gap, ln, dist uint32) (uint32, uint32, uint32) {
 	return gap, ln, m.last
 }
 
+// mayCut: code stays code if parts disappear.
+func mayCut(x *hint) bool { return x == nil || x.par >= parCode }
+
 // dedupForward returns the kind of layer, 0 if there is nothing to do; out and
 // side are then unused. groups: how many the coder will probably form.
 func dedupForward(b []byte, groups int, out, side *buf, h *hints) int {
@@ -292,7 +175,7 @@ func dedupForward(b []byte, groups int, out, side *buf, h *hints) int {
 					least = shortMin
 				}
 				// pictures and sound lose their geometry if parts disappear
-				if l >= least && (l >= 4*seg || h.at(a, a+min(l, seg)) == nil) {
+				if l >= least && (l >= 4*seg || mayCut(h.at(a, a+min(l, seg)))) {
 					copies = append(copies, found{a, src, l})
 					if l < dedupMin {
 						layer = layerCopies

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(scheat VERSION 1.1.0 LANGUAGES C DESCRIPTION "Lossless compression that looks inside your files"
+project(scheat VERSION 1.2.0 LANGUAGES C DESCRIPTION "Lossless compression that looks inside your files"
         HOMEPAGE_URL "https://github.com/Taiizor/Scheat")
 
 option(SCHEAT_BUILD_CLI "Build the scheat command line tool" ON)

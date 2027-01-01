@@ -6,6 +6,8 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
 Programs become much smaller, and large inputs are compressed several times faster.
 
 ### Added
@@ -24,8 +26,8 @@ Programs become much smaller, and large inputs are compressed several times fast
   memory for inputs of more than 128 MiB. `--frame-size` and the options of the libraries restore the old size.
 - Levels 6 and 7 keep more processors busy with large inputs.
 - Tables of numbers are no longer mistaken for sound if parts of them repeat.
-- Data without compressed streams is searched for them up to 7 times faster, mostly noticeable at
-  levels 2 to 5.
+- Looking for compressed streams is much faster in data that merely resembles them, like large
+  programs: 24 MB of Chromium take 2 instead of 61 seconds at level 2, and 19 instead of 83 at level 5.
 
 ## [1.1.0]
 
@@ -51,6 +53,7 @@ First release. Format version 1.
 - Native implementations in Rust, Go and C# that produce identical files.
 - Format specification, test vectors, fuzzers and a reproducible benchmark.
 
-[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Taiizor/Scheat/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Taiizor/Scheat/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Taiizor/Scheat/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Taiizor/Scheat/releases/tag/v1.0.0

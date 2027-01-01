@@ -72,6 +72,22 @@ func load(t testing.TB, elem ...string) []byte {
 	return b
 }
 
+// sample loads a sample of the manifest. "generated" is enough text to be sorted, in two sections.
+func sample(t testing.TB, name string) []byte {
+	t.Helper()
+	if name != "generated" {
+		return load(t, "samples", name)
+	}
+	text := load(t, "samples", "english.txt")
+	var out []byte
+	for x := uint32(1); len(out) < 4300000; {
+		x = x*1103515245 + 12345
+		at := int(x>>8) % (len(text) - 64)
+		out = append(out, text[at:at+4+int(x>>27)]...)
+	}
+	return out[:4300000]
+}
+
 // The tables hold the only results of floating point code that can be checked
 // without a signal: a wrong entry here explains every other failure.
 func TestTables(t *testing.T) {
@@ -95,7 +111,7 @@ func TestTables(t *testing.T) {
 func TestVectors(t *testing.T) {
 	for _, v := range vectors(t) {
 		t.Run(fmt.Sprintf("%s/%d", v.name, v.level), func(t *testing.T) {
-			src := load(t, "samples", v.name)
+			src := sample(t, v.name)
 			if len(src) != v.size || fmt.Sprintf("%016x", xxh64(src)) != v.hash {
 				t.Fatal("the sample itself changed")
 			}

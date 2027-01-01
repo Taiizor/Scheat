@@ -216,8 +216,8 @@ impl Plan {
             coding = self.bytes[0] as u64 / self.groups[0] as u64 + if self.warm > 0 { 2 * model } else { model };
         }
         let text = SEG_TEXT as usize;
-        if self.groups[text] > 0 {
-            coding = coding.max(bwt_memory((self.bytes[text] / self.groups[text] + SEG) as u64));
+        if let Some(block) = self.bytes[text].checked_div(self.groups[text]) {
+            coding = coding.max(bwt_memory((block + SEG) as u64));
         }
         let m = coding + if layers.is_empty() { 0 } else { self.n as u64 };
         let stage = (0..layers.len()).map(|i| layer_memory(layers, i, self.n)).max().unwrap_or(0);

@@ -247,15 +247,17 @@ type armState struct {
 	same [256][2]uint32
 }
 
+// next: the last four bytes were an instruction.
+func (a *armState) next(c4 uint32) {
+	copy(a.w[1:], a.w[:3])
+	a.w[0] = c4
+	same := &a.same[c4>>24]
+	same[1], same[0] = same[0], c4
+}
+
 // contexts: j is the position in the instruction; opcodes come first. Returns
 // the selectors of the network and of the first probability map.
 func (a *armState) contexts(h *[16]uint32, full int, c4, j uint32) (uint32, uint32) {
-	if j == 0 {
-		copy(a.w[1:], a.w[:3])
-		a.w[0] = c4
-		same := &a.same[c4>>24]
-		same[1], same[0] = same[0], c4
-	}
 	now := c4 & (1<<(8*j) - 1) // this instruction so far
 	w1, w2, sh := a.w[0], a.w[1], 24-8*j
 	op1 := w1 >> 24

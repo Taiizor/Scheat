@@ -24,6 +24,11 @@ const (
 	// sizeof(Mix) in the C code (gcc, clang; x86-64, arm64). It is part of the
 	// memory figure in the frame header and therefore of the format.
 	mixStruct = 14445920
+	// What skipping needs in addition.
+	sureStruct = 394656
+
+	sureMin  = 65000 // of 65536: from here on, the one decision is taken,
+	sureGate = 52000 // and below this, not even considered
 )
 
 // Slot: bits 0-15 P(1), 16-23 the last 7 bits (with a leading one), 24-31 count.
@@ -33,6 +38,88 @@ const slotInit = 1<<16 | 32768
 type bucket [16]uint32
 
 type weights [mixIn]uint32 // 16 fraction bits, plus wMax
+
+// sureModel: is the next byte the one after the last match? Answered before the
+// contexts are looked at, and if the answer is almost certain, this one decision
+// replaces the eight for the bits (since version 1.5).
+type sureModel struct {
+	byLength               [30][16]uint16 // length of the match, the last four guesses
+	byLast, byFour, byWord [65536]uint16  // the byte, and what comes before it
+	w                      [30][4]int32
+}
+
+// sureGuess is an estimate, and what it is made of.
+type sureGuess struct {
+	p int32
+	n int // probabilities in use: 0 (no guess), 1 (below the gate) or 4
+	w *[4]int32
+	x [4]int32
+	q [4]*uint16
+}
+
+func (m *sureModel) init() {
+	for i := range m.byLength {
+		for k := range m.byLength[i] {
+			m.byLength[i][k] = 62000
+			if i < 8 {
+				m.byLength[i][k] = 50000
+			}
+		}
+		m.w[i] = [4]int32{20000, 20000, 20000, 20000}
+	}
+	for i := range m.byLast {
+		m.byLast[i], m.byFour[i], m.byWord[i] = 57000, 57000, 57000
+	}
+}
+
+// guess estimates whether ch comes next. ln: length of the match; hist: the last guesses.
+func (m *sureModel) guess(g *sureGuess, ln int, hist, c4, word, ch uint32) {
+	k := ln
+	switch {
+	case ln < 16:
+	case ln < 32:
+		k = 16 + (ln-16)/4
+	case ln < 256:
+		k = 20 + ln/32
+	case ln < 1024:
+		k = 28
+	default:
+		k = 29
+	}
+	g.q[0] = &m.byLength[k][hist&15]
+	g.p, g.n = 1, 1
+	if *g.q[0] < sureGate {
+		return
+	}
+	g.n, g.w = 4, &m.w[k]
+	key := (ch + 256) * 0x2F0B4C47
+	g.q[1] = &m.byLast[uint16(c4<<8|ch)]
+	g.q[2] = &m.byFour[uint16((c4*0x9E3779B1^key)>>16)]
+	g.q[3] = &m.byWord[uint16(((word+c4&255)*0x85EBCA6B^key)>>16)]
+	d := int32(0)
+	for i, q := range g.q {
+		g.x[i] = stretch16(*q)
+		d += g.x[i] * g.w[i]
+	}
+	g.p = min(max(squash14(d>>10), 1), 65520)
+}
+func (g *sureGuess) learn(yes bool) {
+	y := int32(0)
+	if yes {
+		y = 65535
+	}
+	*g.q[0] += uint16((y - int32(*g.q[0])) >> 6)
+	if g.n == 1 {
+		return
+	}
+	e := (y - g.p) * 12 >> 10
+	for i := range g.w {
+		g.w[i] = min(max(g.w[i]+(g.x[i]*e+8192)>>14, -(1<<17)), 1<<17)
+	}
+	for _, q := range g.q[1:] {
+		*q += uint16((y - int32(*q)) >> 5)
+	}
+}
 
 type mix struct {
 	// mixer weights, selected by different aspects of the context
@@ -53,7 +140,10 @@ type mix struct {
 	seen              uint32
 	mmShift, mlen     int
 	full              int
-	touch             int32 // meaningless
+	skip              bool // see sureModel
+	sure              sureModel
+	mhist             uint32 // the last eight guesses of the match; 0: there is none
+	touch             int32  // meaningless
 }
 
 var (
@@ -98,15 +188,19 @@ func matchBits(size uint64) int {
 }
 
 // mixMemory is the size of a model as recorded in frame headers.
-func mixMemory(size uint64, full, tabBits int) uint64 {
-	return mixStruct + tableBuckets(size, tabBits)*64*uint64(mixContexts[full]) + 4<<matchBits(size)
+func mixMemory(size uint64, full, tabBits int, skip bool) uint64 {
+	extra := uint64(0)
+	if skip {
+		extra = sureStruct
+	}
+	return mixStruct + extra + tableBuckets(size, tabBits)*64*uint64(mixContexts[full]) + 4<<matchBits(size)
 }
 
 // newMix makes a model. size: total input it will see; full: context set.
-func newMix(size, full, tabBits int) *mix {
+func newMix(size, full, tabBits int, skip bool) *mix {
 	n := int(tableBuckets(uint64(size), tabBits))
 	mb := matchBits(uint64(size))
-	m := &mix{full: full, tabMask: uint32(n - 1), mmShift: 64 - mb}
+	m := &mix{full: full, skip: skip, tabMask: uint32(n - 1), mmShift: 64 - mb}
 	m.tab = make([]bucket, n*mixContexts[full])
 	m.mm = make([]uint32, 1<<mb)
 	for i := range m.order0 {
@@ -129,7 +223,11 @@ func newMix(size, full, tabBits int) *mix {
 	}
 	for i := range m.mmP {
 		m.mmP[i] = uint16(65535 - 20000/(i+1))
+		if skip && i > 40 {
+			m.mmP[i] = 50000
+		}
 	}
+	m.sure.init()
 	// the inputs are numbered: two per context, order 0 (two), match, bias
 	var w weights
 	for i := range w {
@@ -513,7 +611,7 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 	r.na = na
 	set := min(mode, 3)                                                              // code borrows the weights for pixels
 	nord := [3][5]int{{4, 4, 2, 6, 4}, {5, 6, 6, 6, 6}, {6, 6, 6, 6, 6}}[full][mode] // plain orders come first
-	mptr, mlen := m.mptr, m.mlen
+	mptr, mlen, mhist, skip := m.mptr, m.mlen, m.mhist, m.skip
 	dec := c.mode == rcDec
 	var tabs [16][]bucket
 	for i := range nctx {
@@ -530,16 +628,62 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		sx   [16]uint32 // their places in ind
 		x, k [16]uint32 // bucket numbers, check values
 
+		guess sureGuess
+
 		touch int32
 	)
 	for pos := a; pos < end; pos++ {
+		c1, c4 := uint32(r.c8)&255, uint32(r.c8)
+		if r.arm != nil && (uint32(pos)-par)&3 == 0 {
+			r.arm.next(c4)
+		}
+		guess.n = 0
+		next := uint32(0)       // what follows the match
+		if skip && mhist != 0 { // follow the match, even after a mistake
+			ok := uint32(s[mptr]) == c1
+			mptr++
+			mhist = mhist * 2 & 255
+			if ok {
+				mhist |= 1
+				mlen = min(mlen+1, 65535)
+			} else {
+				mlen = 0
+			}
+			if mhist != 0 && mode != 3 {
+				next = uint32(s[mptr])
+				m.sure.guess(&guess, mlen, mhist, c4, r.word, next)
+				if guess.p >= sureMin {
+					yes := 0
+					if !dec && uint32(s[pos]) == next {
+						yes = 1
+					}
+					yes = c.bit(uint32(guess.p), yes)
+					guess.learn(yes != 0)
+					guess.n = 0
+					if yes != 0 {
+						s[pos] = byte(next)
+						r.history(pos, c1, next)
+						continue
+					}
+				}
+			}
+		}
 		mh := int((r.c8 & 0xffffffffffff) * golden64 >> (m.mmShift & 63))
 		cand := int(m.mm[mh])
 		r.contexts(pos)
-		c1 := uint32(r.c8) & 255
 
 		// ---- long match: where did the last six bytes occur before? ----
-		if mlen > 0 && uint32(s[mptr]) == c1 {
+		if skip {
+			if mlen < matchMin && pos >= matchMin && cand != 0 { // a better one?
+				n := 0
+				for n < 32 && n < cand && s[cand-1-n] == s[pos-1-n] {
+					n++
+				}
+				if n >= matchMin {
+					mptr, mlen, mhist = cand, n, 255
+				}
+			}
+		} else if mlen > 0 && uint32(s[mptr]) == c1 {
 			mptr++
 			if mlen < 65535 {
 				mlen++
@@ -548,7 +692,7 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 			mlen = 0
 		}
 		if pos >= matchMin {
-			if mlen == 0 && cand != 0 {
+			if !skip && mlen == 0 && cand != 0 {
 				mptr = cand
 				for mlen < 400 && mlen < mptr && s[mptr-1-mlen] == s[pos-1-mlen] {
 					mlen++
@@ -569,7 +713,10 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 		default:
 			ml, mq = 40, 3
 		}
-		if mlen > 0 {
+		if skip && mlen == 0 && mhist != 0 {
+			ml = 41 + int(mhist>>1&1)
+		}
+		if mlen > 0 || (skip && mhist != 0) {
 			expect = uint32(s[mptr]) | 256
 		}
 		lr := int32(393 + 5369856/(4096+m.seen))
@@ -743,30 +890,38 @@ func (m *mix) code(c *rc, s []byte, a, end int, par uint32) {
 			c0 = c0*2 + uint32(bit)
 		}
 
-		// ---- update the history ----
 		ch := c0 & 255
+		if guess.n != 0 {
+			guess.learn(ch == next)
+		}
 		if dec {
 			s[pos] = byte(ch)
 		}
 		if mode == 3 {
 			m.ierr[pos&(pixErr-1)] = uint16(abs32(int32(ch) - int32(col)))
 			r.ir.update(float64(ch) - r.pd)
-		} else if mode == 4 && r.arm == nil {
-			r.x86.next(uint32(r.c8)>>8&255, c1, ch, par&1 != 0)
 		}
-		r.c8 = r.c8<<8 | uint64(ch)
-		if ch >= 'A' && ch <= 'Z' {
-			ch += 32
-		}
-		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128 {
-			r.word = (r.word + ch + 1) * 0x2C9277B5
-		} else if r.word != 0 {
-			r.prev2, r.prev, r.word = r.prev, r.word, 0
-		}
-		if ch == 10 {
-			r.line2, r.line = r.line, pos+1
-		}
+		r.history(pos, c1, ch)
 	}
 	m.touch = touch
-	m.word, m.prev, m.prev2, m.line, m.line2, m.mptr, m.mlen = r.word, r.prev, r.prev2, r.line, r.line2, mptr, mlen
+	m.word, m.prev, m.prev2, m.line, m.line2, m.mptr, m.mlen, m.mhist = r.word, r.prev, r.prev2, r.line, r.line2, mptr, mlen, mhist
+}
+
+// history adds the byte ch, which follows c1, to what the contexts are made of.
+func (r *mixRun) history(pos int, c1, ch uint32) {
+	if r.mode == 4 && r.arm == nil {
+		r.x86.next(uint32(r.c8)>>8&255, c1, ch, r.par&1 != 0)
+	}
+	r.c8 = r.c8<<8 | uint64(ch)
+	if ch >= 'A' && ch <= 'Z' {
+		ch += 32
+	}
+	if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128 {
+		r.word = (r.word + ch + 1) * 0x2C9277B5
+	} else if r.word != 0 {
+		r.prev2, r.prev, r.word = r.prev, r.word, 0
+	}
+	if ch == 10 {
+		r.line2, r.line = r.line, pos+1
+	}
 }

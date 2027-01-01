@@ -370,3 +370,116 @@ func (A *analysis) run(threads int) {
 		}
 	}
 }
+
+// ---------- sorted text ----------
+
+const (
+	textMin   = 64 // segments: with less, the mixer needs less space
+	textTrial = 8  // segments
+)
+
+// findText looks for text that is better sorted. Sorting codes prose and
+// databases ten times as fast as the mixer, and as well if there is enough of
+// them; program sources, tables and markup need up to a third more space with it.
+// So each megabyte is first compared with what the fastest level makes of it,
+// which rules out programs. Then a piece is coded with both; similar neighbours
+// share the answer. full, tabBits: the model they are compared with.
+func (A *analysis) findText(threads, full, tabBits int) {
+	var list []int
+	for i, k := range A.kind {
+		if k == segGen && A.par[i] <= recordMax {
+			list = append(list, i)
+		}
+	}
+	if len(list) < textMin {
+		return
+	}
+	// the middle of a chunk: n segments, and what they contain
+	middle := func(j, n int) ([]int, []byte) {
+		c := list[j*chunk : min((j+1)*chunk, len(list))]
+		c = c[(len(c)-n)/2:][:n]
+		s := make([]byte, 0, n*seg)
+		for _, i := range c {
+			s = append(s, A.s[i*seg:min((i+1)*seg, len(A.s))]...)
+		}
+		return c, s
+	}
+	sortedSize := func(s []byte) int {
+		t, _ := bwtSort(s)
+		c := newEncoder()
+		bwtCode(c, t)
+		c.finish()
+		return len(c.out)
+	}
+	type trial struct {
+		sorted, ratio int // bytes; compared with level 1, in percent
+		like          int // who is tested instead; -1: nobody
+		yes           bool
+	}
+	trials := make([]trial, (len(list)+chunk-1)/chunk)
+	whole := func(j int) bool { return len(list)-j*chunk >= textTrial } // or the rest at the end
+	err := parallel(threads, len(trials), func(j int) {
+		if !whole(j) {
+			return
+		}
+		_, s := middle(j, textTrial/2)
+		t := &trials[j]
+		t.sorted = sortedSize(s)
+		c := newEncoder()
+		lzEncode(c, s, 1)
+		c.finish()
+		t.ratio = t.sorted * 100 / (len(c.out) + 1)
+	})
+	last := -1
+	for j := range trials {
+		t := &trials[j]
+		t.like = -1
+		if !whole(j) {
+			if j > 0 {
+				t.like = trials[j-1].like
+			}
+			break
+		}
+		if t.ratio > 92 {
+			continue
+		}
+		near := false
+		if last >= 0 {
+			l := &trials[last]
+			near = t.ratio <= l.ratio+5 && l.ratio <= t.ratio+5 && t.sorted <= l.sorted/4*5 && l.sorted <= t.sorted/4*5
+		}
+		if !near {
+			last = j
+		}
+		t.like = last
+	}
+	if err == nil {
+		err = parallel(threads, len(trials), func(j int) {
+			if trials[j].like != j {
+				return
+			}
+			list, s := middle(j, textTrial)
+			size := sortedSize(s)
+			m, c := newMix(len(s), full, tabBits, true), newEncoder()
+			for k, i := range list {
+				m.code(c, s, k*seg, min((k+1)*seg, len(s)), A.par[i])
+			}
+			c.finish()
+			trials[j].yes = size*100 <= len(c.out)*110
+		})
+	}
+	if err != nil {
+		fail(err)
+	}
+	var text []int
+	for i, x := range list {
+		if l := trials[i/chunk].like; l >= 0 && trials[l].yes {
+			text = append(text, x)
+		}
+	}
+	if len(text) >= textMin {
+		for _, i := range text {
+			A.kind[i], A.par[i] = segText, 0
+		}
+	}
+}

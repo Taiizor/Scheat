@@ -15,6 +15,7 @@ const (
 	flagStored    = 2
 	flagLayers    = 4       // has layers that versions before 1.2 do not know
 	flagCode      = 8       // has layer 6 or segments of machine code: since 1.3
+	flagText      = 16      // has sorted text, or a model that skips: since 1.5
 	transMax      = 1 << 31 // transformed data of one frame
 	sigGroup      = 1 << 20
 	maxGroups     = 256
@@ -31,6 +32,7 @@ const (
 	codecLite
 	codecFull
 	codecMax
+	codecSkip // added to the three before it
 )
 
 // layers: reversible transformations applied to the whole frame before modelling
@@ -46,21 +48,22 @@ const (
 type level struct {
 	codec, effort, tabBits     int
 	recompress, signals, dedup bool
+	text                       bool // look for text that is better sorted
 	group, maxGroups, frame    int
 }
 
 var levels = [10]level{
-	//  codec     eff tab recomp signals dedup  group    groups frame
-	{codecLZ, 0, 0, false, false, false, 0, 1, 64 << 20},
-	{codecLZ, 1, 0, false, false, true, 4 << 20, 64, 64 << 20},
-	{codecLZ, 2, 0, true, false, true, 4 << 20, 64, 64 << 20},
-	{codecLZ, 3, 0, true, true, true, 8 << 20, 64, 64 << 20},
-	{codecLZ, 4, 0, true, true, true, 8 << 20, 64, 64 << 20},
-	{codecLZ, 5, 0, true, true, true, 16 << 20, 64, 256 << 20},
-	{codecLite, 0, 18, true, true, true, 1 << 19, 32, 256 << 20},
-	{codecFull, 0, 18, true, true, true, 1 << 19, 32, 256 << 20},
-	{codecFull, 0, 19, true, true, true, 4 << 20, 8, 256 << 20},
-	{codecMax, 0, 20, true, true, true, 1 << 30, 1, 512 << 20},
+	//  codec     eff tab recomp signals dedup text  group    groups frame
+	{codecLZ, 0, 0, false, false, false, false, 0, 1, 64 << 20},
+	{codecLZ, 1, 0, false, false, true, false, 4 << 20, 64, 64 << 20},
+	{codecLZ, 2, 0, true, false, true, false, 4 << 20, 64, 64 << 20},
+	{codecLZ, 3, 0, true, true, true, false, 8 << 20, 64, 64 << 20},
+	{codecLZ, 4, 0, true, true, true, false, 8 << 20, 64, 64 << 20},
+	{codecLZ, 5, 0, true, true, true, false, 16 << 20, 64, 256 << 20},
+	{codecSkip | codecLite, 0, 18, true, true, true, true, 1 << 19, 32, 256 << 20},
+	{codecSkip | codecFull, 0, 18, true, true, true, false, 1 << 19, 32, 256 << 20},
+	{codecSkip | codecFull, 0, 19, true, true, true, false, 4 << 20, 8, 256 << 20},
+	{codecSkip | codecMax, 0, 20, true, true, true, false, 1 << 30, 1, 512 << 20},
 }
 
 // ---------- segment lists and groups ----------
@@ -72,6 +75,16 @@ type job struct {
 	bytes   int    // size of the segments
 	data    []byte // the stream
 	bytesIn int    // decoding: its size
+	block   *block // of sorted text, whose jobs are the sections,
+	at      int    // starting at this segment of the block
+}
+
+// block is a part of the sorted text that is sorted as a whole.
+type block struct {
+	seg    []uint32
+	bytes  int
+	sorted []byte
+	row    [bwtRows]uint32
 }
 type plan struct {
 	t                      []byte
@@ -85,6 +98,7 @@ type plan struct {
 	groups                 [segKinds]int
 	warm                   int // segments coded before the groups fork
 	job                    []job
+	block                  []*block
 	modelBytes             int
 	model                  *mix // after the warm-up, copied by every group
 	mu                     sync.Mutex
@@ -107,11 +121,24 @@ func (p *plan) addJob(kind, i0, i1 int) {
 	p.job = append(p.job, j)
 }
 
-// makeJobs orders the work: warm-up, signals, general groups. Everything but
+// makeJobs orders the work: warm-up, sorted text, signals, general groups. Everything but
 // the general groups can start at once; it returns the number of those jobs.
 func (p *plan) makeJobs() (first int) {
 	if p.warm != 0 {
 		p.addJob(segGen, 0, p.warm)
+	}
+	text := p.list[segText]
+	for b, blocks := 0, p.groups[segText]; b < blocks; b++ {
+		i0, i1 := len(text)*b/blocks, len(text)*(b+1)/blocks
+		x, n := &block{seg: text[i0:i1]}, i1-i0
+		sections := (n + bwtSection - 1) / bwtSection
+		for i := range sections {
+			p.addJob(segText, i0+n*i/sections, i0+n*(i+1)/sections)
+			j := &p.job[len(p.job)-1]
+			j.block, j.at = x, n*i/sections
+			x.bytes += j.bytes
+		}
+		p.block = append(p.block, x)
 	}
 	for k := segRaw - 1; k >= segGen; k-- {
 		w, G := 0, p.groups[k]
@@ -143,7 +170,7 @@ func (p *plan) scatter(list []uint32, from []byte) {
 
 // nextPar is the parameter of the segment that continues the same recording.
 func nextPar(kind int, par uint32) uint32 {
-	if kind == segPix8 || kind == segGen {
+	if kind != segMono && kind != segStereo {
 		return par
 	}
 	frame := sigFrame(kind, par)
@@ -197,10 +224,20 @@ func (p *plan) runJob(n int) {
 	if fork {
 		p.gather(p.list[segGen][:p.warm], s)
 	}
-	if !p.dec {
+	if !p.dec && j.kind != segText {
 		p.gather(j.seg, s[pre:])
 	}
 	switch {
+	case j.kind == segText:
+		if !p.dec {
+			copy(s, j.block.sorted[j.at*seg:])
+		}
+		if j.at == 0 {
+			for i, r := range j.block.row {
+				j.block.row[i] = c.bits(32, r)
+			}
+		}
+		bwtCode(c, s)
 	case j.kind == segGen && p.codec == codecLZ:
 		if p.dec {
 			lzDecode(c, s)
@@ -212,7 +249,7 @@ func (p *plan) runJob(n int) {
 		if fork {
 			m = p.fork()
 		} else {
-			m = newMix(p.modelBytes, p.codec-codecLite, p.tabBits)
+			m = newMix(p.modelBytes, p.codec&3-codecLite, p.tabBits, p.codec&codecSkip != 0)
 		}
 		for i, k := 0, 0; i < len(j.seg); i = k { // merge equal neighbours: pixel rows go on
 			k = p.stretch(j.seg, i)
@@ -238,7 +275,24 @@ func (p *plan) runJob(n int) {
 	}
 }
 func (p *plan) runJobs(threads, first int) {
-	err := parallel(threads, first, p.runJob)
+	var err error
+	if !p.dec {
+		err = parallel(threads, len(p.block), func(i int) {
+			x := p.block[i]
+			s := make([]byte, x.bytes)
+			p.gather(x.seg, s)
+			x.sorted, x.row = bwtSort(s)
+		})
+	}
+	if err == nil {
+		err = parallel(threads, first, p.runJob)
+	}
+	for _, x := range p.block {
+		x.sorted = nil
+		if p.dec && err == nil {
+			bwtRestore(threads, p.t, x.seg, x.bytes, &x.row)
+		}
+	}
 	if err == nil {
 		err = parallel(threads, len(p.job)-first, func(i int) { p.runJob(first + i) })
 	}
@@ -301,7 +355,7 @@ func getHeader(b []byte) (h header, err error) {
 	if uint16(le16(b[p:])) != uint16(xxh64(b[:p])) {
 		return h, ErrCorrupt
 	}
-	if h.flags&^(flagArchive|flagStored|flagLayers|flagCode) != 0 { // features we do not know
+	if h.flags&^(flagArchive|flagStored|flagLayers|flagCode|flagText) != 0 { // features we do not know
 		return h, ErrVersion
 	}
 	if h.level > 9 || h.content > frameMax || h.memory > memoryMax || h.body < 8 {
@@ -345,20 +399,24 @@ func layerMemory(l []layer, i, n int) uint64 {
 // larger of the two stages of decoding (coding the segments; undoing the
 // layers). scratch: extra memory for rebuilding the most demanding stream.
 func (p *plan) memory(content uint64, l []layer, scratch uint64) uint64 {
-	m, stage := uint64(0), uint64(0)
+	m, coding, stage := uint64(0), uint64(0), uint64(0)
 	if len(l) > 0 {
 		m = uint64(p.n)
 	}
 	if G := p.groups[segGen]; G != 0 {
 		model := uint64(lzMemory)
 		if p.codec != codecLZ {
-			model = mixMemory(uint64(p.modelBytes), p.codec-codecLite, p.tabBits)
+			model = mixMemory(uint64(p.modelBytes), p.codec&3-codecLite, p.tabBits, p.codec&codecSkip != 0)
 		}
 		if p.warm != 0 {
 			model *= 2
 		}
-		m += uint64(p.bytes[segGen]/G) + model
+		coding = uint64(p.bytes[segGen]/G) + model
 	}
+	if B := p.groups[segText]; B != 0 {
+		coding = max(coding, bwtMemory(uint64(p.bytes[segText]/B+seg)))
+	}
+	m += coding
 	for i := range l {
 		stage = max(stage, layerMemory(l, i, p.n))
 	}
@@ -427,10 +485,13 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 	p.kind, p.par = make([]uint8, p.nseg), make([]uint32, p.nseg)
 	A := &analysis{s: cur, nseg: p.nseg, kind: p.kind, par: p.par, hints: &h, mixing: L.codec != codecLZ, signals: L.signals}
 	A.run(threads)
+	if L.text {
+		A.findText(threads, L.codec&3-codecLite, L.tabBits)
+	}
 	p.listSegments()
 
 	// 3. groups that can be coded in parallel
-	cnt, size := len(p.list[segGen]), p.bytes[segGen]
+	cnt, size, textFlag := len(p.list[segGen]), p.bytes[segGen], 0
 	G := groupCount(L, size)
 	if cnt != 0 {
 		p.groups[segGen] = G
@@ -445,6 +506,10 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 		if len(p.list[k]) != 0 {
 			p.groups[k] = max(min(p.bytes[k]/sigGroup, maxGroups), 1)
 		}
+	}
+	p.groups[segText] = (len(p.list[segText]) + bwtBlock - 1) / bwtBlock
+	if len(p.list[segText]) != 0 || cnt != 0 && p.codec&codecSkip != 0 {
+		textFlag = flagText
 	}
 	p.runJobs(threads, p.makeJobs())
 
@@ -461,7 +526,7 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 		for k = i + 1; k < p.nseg && p.kind[k] == p.kind[i] && p.continues(uint32(k-1), uint32(k)); k++ {
 		}
 		b.varint(uint64(k-i-1)<<3 | uint64(p.kind[i]))
-		if p.kind[i] != segRaw {
+		if p.kind[i] < segRaw {
 			b.varint(uint64(p.par[i]))
 		}
 	}
@@ -469,8 +534,8 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 		b.u8(byte(p.codec<<5 | p.tabBits))
 		b.varint(uint64(p.warm))
 	}
-	for k := range segRaw {
-		if len(p.list[k]) != 0 {
+	for k := range segKinds {
+		if k != segRaw && len(p.list[k]) != 0 {
 			b.varint(uint64(p.groups[k]))
 		}
 	}
@@ -499,7 +564,7 @@ func compressFrame(src []byte, o *settings, flags int) []byte {
 			flags |= flagCode
 		}
 	}
-	hd := header{level: o.level, flags: flags, content: uint64(n), body: total, memory: roundMiB(p.memory(uint64(n), layers, scratch))}
+	hd := header{level: o.level, flags: flags | textFlag, content: uint64(n), body: total, memory: roundMiB(p.memory(uint64(n), layers, scratch))}
 	out := buf{b: make([]byte, 0, int(total)+headerMax)}
 	hd.put(&out)
 	out.put(b.b)
@@ -561,10 +626,10 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 	for len(p.kind) < p.nseg {
 		v := r.varint()
 		kind, cnt, par := int(v&7), v>>3+1, uint64(0)
-		if kind >= segKinds || cnt > uint64(p.nseg-len(p.kind)) {
+		if kind >= segKinds || cnt > uint64(p.nseg-len(p.kind)) || kind == segText && h.flags&flagText == 0 {
 			corrupt()
 		}
-		if kind != segRaw {
+		if kind < segRaw {
 			par = r.varint()
 			if par>>32 != 0 {
 				corrupt()
@@ -587,7 +652,7 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 	if cnt := len(p.list[segGen]); cnt != 0 {
 		v, w := int(r.u8()), r.varint()
 		p.codec, p.tabBits = v>>5, v&31
-		if p.codec > codecMax || p.tabBits > tabBitsMax || w > uint64(cnt) {
+		if p.codec == codecSkip || p.codec > codecSkip && h.flags&flagText == 0 || p.tabBits > tabBitsMax || w > uint64(cnt) {
 			corrupt()
 		}
 		if p.codec == codecLZ && w != 0 || p.codec != codecLZ && p.tabBits < 10 {
@@ -595,13 +660,16 @@ func decompressFrame(b []byte, h *header, threads int, dst func() []byte) {
 		}
 		p.warm = int(w)
 	}
-	for k := range segRaw {
+	for k := range segKinds {
+		if k == segRaw {
+			continue
+		}
 		if cnt := len(p.list[k]); cnt != 0 {
 			g, w := r.varint(), 0
 			if k == segGen {
 				w = p.warm
 			}
-			if g == 0 || g > maxGroups || int(g)+w > cnt {
+			if g == 0 || g > maxGroups || int(g)+w > cnt || k == segText && cnt > int(g)*bwtBlock {
 				corrupt()
 			}
 			p.groups[k] = int(g)

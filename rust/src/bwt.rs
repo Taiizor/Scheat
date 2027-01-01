@@ -342,11 +342,11 @@ pub(crate) fn bwt_restore(threads: usize, t: &mut [u8], seg: &[u32], n: usize, r
     let part = part_size(n);
     let mut parts: [Vec<&mut [u8]>; ROWS] = Default::default();
     let mut wanted = seg.iter().peekable();
-    let mut done = 0;
+    let mut done = 0usize;
     for (i, place) in t.chunks_mut(SEG).enumerate() {
         if wanted.next_if(|&&s| s as usize == i).is_some() {
             for piece in place.chunks_mut(STEP) {
-                let k = if part > 0 { (done / part).min(ROWS - 1) } else { ROWS - 1 };
+                let k = done.checked_div(part).unwrap_or(ROWS).min(ROWS - 1);
                 done += piece.len();
                 parts[k].push(piece);
             }

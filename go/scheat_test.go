@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -128,7 +129,7 @@ func TestRoundtripSamples(t *testing.T) {
 			continue
 		}
 		last = v.name
-		src := load(t, "samples", v.name)
+		src := sample(t, v.name)
 		saved := bytes.Clone(src)
 		// the other levels are part of TestVectors
 		roundtrip(t, src, &Options{Level: 8}, v.name+", level 8")
@@ -183,10 +184,86 @@ func TestNested(t *testing.T) {
 
 // Archives of earlier versions must stay readable.
 func TestOldArchives(t *testing.T) {
-	for _, v := range []struct{ name, level string }{{"program.exe", "3"}, {"program.exe", "7"}, {"mixed.bin", "7"}, {"arm64.elf", "3"}, {"machine.bin", "7"}, {"copies.gz", "7"}} {
+	for _, v := range []struct{ name, level string }{{"program.exe", "3"}, {"program.exe", "7"}, {"mixed.bin", "7"}, {"arm64.elf", "3"}, {"machine.bin", "7"}, {"copies.gz", "7"}, {"mixed.bin", "6"}, {"opcodes.bin", "9"}, {"tables.bin", "7"}, {"photo.bmp", "6"}} {
 		out, err := Decompress(load(t, "old", v.name+"."+v.level+".scheat"), nil)
 		if err != nil || !bytes.Equal(out, load(t, "samples", v.name)) {
 			t.Errorf("%s, level %s: %v", v.name, v.level, err)
+		}
+	}
+}
+
+// Small blocks of sorted text, damaged, too.
+func TestSortedText(t *testing.T) {
+	text := load(t, "samples", "english.txt")
+	r := newRand()
+	for name, want := range map[string][]byte{"sorted.scheat": text, "sorted_small.scheat": text[:20001]} {
+		packed := load(t, "extra", name)
+		for _, n := range []int{1, 2, 8} {
+			if out, err := Decompress(packed, &DecompressOptions{Threads: n}); err != nil || !bytes.Equal(out, want) {
+				t.Errorf("%s, %d threads: %v", name, n, err)
+			}
+		}
+		for range 200 {
+			d := bytes.Clone(packed)
+			d[20+r.IntN(len(d)-20)] ^= 1 << r.IntN(8)
+			if out, err := Decompress(d, nil); err == nil && !bytes.Equal(out, want) {
+				t.Errorf("%s: damaged data gave a wrong result", name)
+			}
+		}
+	}
+	// blocks of all kinds, and the order of the suffixes compared with the slow way
+	for _, n := range []int{1, 2, 3, 10, 1000, 2999, 40000, 150001} {
+		for kind := range 5 {
+			s := make([]byte, n)
+			for i := range s {
+				switch kind {
+				case 0:
+					s[i] = 7
+				case 1:
+					s[i] = byte(i % 3)
+				case 2:
+					s[i] = byte(r.IntN(2))
+				case 3:
+					s[i] = byte(r.Uint32())
+				default:
+					s[i] = "abracadabra, simsalabim"[i%23] ^ byte(b2i(r.IntN(40) == 0))
+				}
+			}
+			sorted, row := bwtSort(s)
+			if n < 3000 {
+				all := make([]int, n+1)
+				for i := range all {
+					all[i] = i
+				}
+				sort.Slice(all, func(a, b int) bool { return bytes.Compare(s[all[a]:], s[all[b]:]) < 0 })
+				k := 0
+				for _, i := range all {
+					if i > 0 {
+						if sorted[k] != s[i-1] {
+							t.Fatalf("%d bytes, kind %d: not sorted", n, kind)
+						}
+						k++
+					}
+				}
+			}
+			c := newEncoder()
+			bwtCode(c, sorted)
+			c.finish()
+			list := make([]uint32, (n+seg-1)/seg)
+			for i := range list {
+				list[i] = uint32(i)
+			}
+			for _, threads := range []int{1, 3, 8} {
+				u := make([]byte, n)
+				bwtCode(newDecoder(c.out), u)
+				if !bytes.Equal(u, sorted) {
+					t.Fatalf("%d bytes, kind %d: wrong", n, kind)
+				}
+				bwtRestore(threads, u, list, n, &row)
+				if !bytes.Equal(u, s) {
+					t.Fatalf("%d bytes, kind %d, %d threads: not restored", n, kind, threads)
+				}
+			}
 		}
 	}
 }
@@ -253,7 +330,7 @@ func TestDamage(t *testing.T) {
 			g[i] = byte(r.Uint32())
 		}
 		copy(g, "SCHT\x17")
-		g[5] = byte(r.Uint32() & 15)
+		g[5] = byte(r.Uint32() & 31)
 		if _, err := Decompress(g, &DecompressOptions{Threads: 1, MaxOutput: 1 << 20}); err == nil {
 			t.Error("garbage accepted")
 		}

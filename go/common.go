@@ -518,6 +518,7 @@ const (
 	segStereo
 	segPix8
 	segRaw
+	segText // like segRaw, it has no parameter
 	segKinds
 )
 

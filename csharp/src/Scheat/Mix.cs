@@ -40,7 +40,15 @@ internal sealed unsafe partial class Mix
     private const int IERR = IR + 4 * Rls.SIZE;                     /* ushort [Pix.ERR] */
     private const int IND = IERR + 2 * Pix.ERR;                     /* uint [4][MIX_CTX + 1][256][4]: stretch(p) << 16 | p */
     private const int MM_P = IND + 4 * 4 * (MIX_CTX + 1) * 256 * 4; /* ushort [64] */
-    private const int CORE_SIZE = MM_P + 2 * 64;
+    private const int SURE_W = MM_P + 2 * 64;                       /* int [30][4]: see Guess */
+    private const int SURE_LENGTH = SURE_W + 4 * 30 * 4;            /* ushort [30][16]: length of the match, the last four guesses */
+    private const int SURE_LAST = SURE_LENGTH + 2 * 30 * 16;        /* ushort [65536]: the byte, and what comes before it: one byte, */
+    private const int SURE_FOUR = SURE_LAST + 2 * 65536;            /* ushort [65536]: four, */
+    private const int SURE_WORD = SURE_FOUR + 2 * 65536;            /* ushort [65536]: the word */
+    private const int CORE_SIZE = SURE_WORD + 2 * 65536;
+    private const long C_SIZEOF_SURE = 394656;                      /* what skipping adds to the figure above */
+    private const int SURE = 65000;                                 /* of 65536: from here on, the one decision is taken, */
+    private const int SURE_GATE = 52000;                            /* and below this, not even considered */
 
     private readonly Block _core, _mm;
     private readonly Block[] _tab;                                  /* one table of buckets per context */
@@ -49,6 +57,8 @@ internal sealed unsafe partial class Mix
     private long _line, _line2, _mptr;
     private uint _word, _prev, _prev2, _seen;
     private int _mlen;
+    private readonly bool _skip;                                    /* bytes that are almost certain are coded with one decision (since 1.5) */
+    private uint _mhist;                                            /* the last eight guesses of the match; 0: there is none */
 
     private static readonly Block Small = SmallTables();
     private static readonly ushort* Rate = (ushort*)Small.P;        /* [256] */
@@ -85,13 +95,15 @@ internal sealed unsafe partial class Mix
         return b;
     }
     /// <summary>The figure of the C implementation; this one needs about the same.</summary>
-    public static long Memory(long bytes, int full, int tabBits) => C_SIZEOF_MIX + TableBuckets(bytes, tabBits) * BUCKET * Contexts(full) + (4L << MatchBits(bytes));
+    public static long Memory(long bytes, int full, int tabBits, bool skip) => C_SIZEOF_MIX + (skip ? C_SIZEOF_SURE : 0) + TableBuckets(bytes, tabBits) * BUCKET * Contexts(full) + (4L << MatchBits(bytes));
 
-    /// <summary>bytes: total input the model will see; full: context set, 0 (light), 1 or 2 (maximum).</summary>
-    public Mix(long bytes, int full, int tabBits)
+    /// <summary>bytes: total input the model will see; full: context set, 0 (light), 1 or 2 (maximum);
+    /// skip: bytes that are almost certain are coded with one decision.</summary>
+    public Mix(long bytes, int full, int tabBits, bool skip)
     {
         long n = TableBuckets(bytes, tabBits);
         _full = full;
+        _skip = skip;
         _tabMask = (uint)n - 1;
         _core = new Block(CORE_SIZE);
         _tab = new Block[Contexts(full)];
@@ -109,7 +121,10 @@ internal sealed unsafe partial class Mix
             uint v = WithStretch(65535 * (10 * ones + 4) / (10 * len + 8));
             for (int k = 0; k < 4 * (MIX_CTX + 1); k++) for (int q = 0; q < 4; q++) ind[(k * 256 + h) * 4 + q] = v;
         }
-        for (int i = 0; i < 64; i++) ((ushort*)(m + MM_P))[i] = (ushort)(65535 - 20000 / (i + 1));
+        for (int i = 0; i < 64; i++) ((ushort*)(m + MM_P))[i] = (ushort)(skip && i > 40 ? 50000 : 65535 - 20000 / (i + 1));
+        for (int i = 0; i < 30 * 4; i++) ((int*)(m + SURE_W))[i] = 20000;
+        for (int i = 0; i < 30 * 16; i++) ((ushort*)(m + SURE_LENGTH))[i] = (ushort)(i < 8 * 16 ? 50000 : 62000);
+        new Span<ushort>(m + SURE_LAST, 3 * 65536).Fill(57000);
         int* w = (int*)(m + W_C0);
         int bias = full == 2 ? 31 : full == 0 ? 15 : Avx2.IsSupported ? 23 : 19, start = full == 2 ? 7864 : full != 0 ? 9830 : 13107;
         for (int i = 0; i < W_FINAL / 4; i++) w[i] = i % MIX_IN == bias ? 0 : start;
@@ -125,6 +140,8 @@ internal sealed unsafe partial class Mix
     public Mix(Mix w, Mix? reuse)
     {
         _full = w._full;
+        _skip = w._skip;
+        _mhist = w._mhist;
         _tabMask = w._tabMask;
         _mmShift = w._mmShift;
         _core = reuse?._core ?? new Block(w._core.Size, zero: false);
@@ -327,6 +344,52 @@ internal sealed unsafe partial class Mix
         public int Pd32, Slope;         /* its fixed point form and certainty */
     }
 
+    // ---------- almost certain bytes ----------
+    /// <summary>Is the next byte the one after the last match? Answered before the contexts are looked at, and if the
+    /// answer is almost certain, this one decision replaces the eight for the bits.</summary>
+    private unsafe struct Guess
+    {
+        public int P, N;                /* the estimate; the probabilities it is made of: 0 (none), 1 (below the gate) or 4 */
+        private int* _w;
+        private int _x0, _x1, _x2, _x3;
+        private ushort* _q0, _q1, _q2, _q3;
+
+        /// <summary>m: the core block; len, hist: length of the match and the last guesses; ch: the byte that follows it.</summary>
+        public void Make(byte* m, int len, uint hist, uint c4, uint word, uint ch)
+        {
+            int k = len < 16 ? len : len < 32 ? 16 + (len - 16) / 4 : len < 256 ? 20 + len / 32 : len < 1024 ? 28 : 29;
+            _q0 = (ushort*)(m + SURE_LENGTH) + k * 16 + (hist & 15);
+            P = N = 1;
+            if (*_q0 < SURE_GATE) return;
+            N = 4;
+            _w = (int*)(m + SURE_W) + k * 4;
+            uint key = (ch + 256) * 0x2F0B4C47u;
+            _q1 = (ushort*)(m + SURE_LAST) + ((c4 & 255) << 8 | ch);
+            _q2 = (ushort*)(m + SURE_FOUR) + ((c4 * 0x9E3779B1u ^ key) >> 16);
+            _q3 = (ushort*)(m + SURE_WORD) + (((word + (c4 & 255)) * 0x85EBCA6Bu ^ key) >> 16);
+            _x0 = Stretch16(*_q0);
+            _x1 = Stretch16(*_q1);
+            _x2 = Stretch16(*_q2);
+            _x3 = Stretch16(*_q3);
+            P = Math.Min(Math.Max(Squash14((_x0 * _w[0] + _x1 * _w[1] + _x2 * _w[2] + _x3 * _w[3]) >> 10), 1), 65520);
+        }
+        public readonly void Learn(bool yes)
+        {
+            int y = yes ? 65535 : 0;
+            *_q0 = (ushort)(*_q0 + ((y - *_q0) >> 6));
+            if (N == 1) return;
+            int e = ((y - P) * 12) >> 10;
+            Weight(ref _w[0], _x0, e);
+            Weight(ref _w[1], _x1, e);
+            Weight(ref _w[2], _x2, e);
+            Weight(ref _w[3], _x3, e);
+            *_q1 = (ushort)(*_q1 + ((y - *_q1) >> 5));
+            *_q2 = (ushort)(*_q2 + ((y - *_q2) >> 5));
+            *_q3 = (ushort)(*_q3 + ((y - *_q3) >> 5));
+        }
+        private static void Weight(ref int w, int x, int e) => w = Math.Min(Math.Max(w + ((x * e + 8192) >> 14), -(1 << 17)), 1 << 17);
+    }
+
     // ---------- the coding loop ----------
     [SkipLocalsInit]
     private void Run<TSet>(Rc c, byte* s, long a, long end, uint par) where TSet : struct, ISet
@@ -360,6 +423,9 @@ internal sealed unsafe partial class Mix
         uint word = _word, prev = _prev, prev2 = _prev2, mask = _tabMask;
         long line = _line, line2 = _line2, mptr = _mptr;
         int mlen = _mlen;
+        uint mhist = _mhist;
+        bool skip = _skip;
+        Guess guess = default;
         uint* mm = (uint*)_mm.P;
         ushort* ierr = (ushort*)(_core.P + IERR);
         Rls* ir = (Rls*)(_core.P + IR);
@@ -369,6 +435,31 @@ internal sealed unsafe partial class Mix
             /* ---- contexts for this byte ---- */
             uint c1 = (uint)c8 & 255, mh = (uint)((c8 & 0xffffffffffff) * 0x9E3779B97F4A7C15 >> _mmShift);
             Prefetch(mm + mh);
+            if (arm != null && (((uint)pos - par) & 3) == 0) arm.Next((uint)c8);
+            uint ch, next = 0;                                      /* next: what follows the match */
+            guess.N = 0;
+            if (skip && mhist != 0)
+            {   /* follow the match, even after a mistake */
+                bool ok = s[mptr++] == c1;
+                mhist = (mhist * 2 + (ok ? 1u : 0u)) & 255;
+                mlen = ok ? Math.Min(mlen + 1, 65535) : 0;
+                if (mhist != 0 && mode != 3)
+                {
+                    next = s[mptr];
+                    guess.Make(_core.P, mlen, mhist, (uint)c8, word, next);
+                    if (guess.P >= SURE)
+                    {
+                        bool yes = c.Bit((uint)guess.P, c.Mode != Rc.DEC && s[pos] == next ? 1 : 0) != 0;
+                        guess.Learn(yes);
+                        guess.N = 0;
+                        if (yes)
+                        {
+                            ch = next;
+                            goto Known;
+                        }
+                    }
+                }
+            }
             x.Near = c1;
             if (mode == 0) TextContexts<TSet>(h, c8, s, pos, word, prev, prev2, line, line2);
             else if (mode == 1) BinaryContexts<TSet>(h, c8, pos);
@@ -379,11 +470,21 @@ internal sealed unsafe partial class Mix
             for (int i = 0; i < na; i++) PrefetchBucket(x.Tab[i], h[i], mask);
 
             /* ---- long match: where did the last six bytes occur before? ---- */
-            if (mlen > 0 && s[mptr] == c1) { mptr++; if (mlen < 65535) mlen++; }
+            if (skip)
+            {
+                if (mlen < MATCH_MIN && pos >= MATCH_MIN && mm[mh] != 0)
+                {   /* a better one? */
+                    long at = mm[mh];
+                    int same = 0;
+                    while (same < 32 && same < at && s[at - 1 - same] == s[pos - 1 - same]) same++;
+                    if (same >= MATCH_MIN) { mptr = at; mlen = same; mhist = 255; }
+                }
+            }
+            else if (mlen > 0 && s[mptr] == c1) { mptr++; if (mlen < 65535) mlen++; }
             else mlen = 0;
             if (pos >= MATCH_MIN)
             {
-                if (mlen == 0 && mm[mh] != 0)
+                if (!skip && mlen == 0 && mm[mh] != 0)
                 {
                     mptr = mm[mh];
                     while (mlen < 400 && mlen < mptr && s[mptr - 1 - mlen] == s[pos - 1 - mlen]) mlen++;
@@ -391,9 +492,10 @@ internal sealed unsafe partial class Mix
                 }
                 mm[mh] = (uint)pos;
             }
-            x.Ml = mlen < 16 ? mlen : mlen < 32 ? 16 + (mlen - 16) / 4 : mlen < 400 ? 20 + mlen / 32 : 40;
+            bool found = skip ? mhist != 0 : mlen > 0;
+            x.Ml = found && mlen == 0 ? 41 + (int)(mhist >> 1 & 1) : mlen < 16 ? mlen : mlen < 32 ? 16 + (mlen - 16) / 4 : mlen < 400 ? 20 + mlen / 32 : 40;
             x.Mq = mlen < 16 ? 1 : mlen < 32 ? 2 : 3;
-            x.Expect = mlen > 0 ? s[mptr] | 256u : 0;
+            x.Expect = found ? s[mptr] | 256u : 0;
 
             x.Lr = (int)(393 + 5369856 / (4096 + _seen));
             if (_seen < 1u << 30) _seen++;
@@ -401,9 +503,12 @@ internal sealed unsafe partial class Mix
             x.O3 = ((uint)c8 & 0xffffff) * 0x9E3779B1u >> 16;
 
             int known = c.Mode == Rc.DEC ? 0 : s[pos];
-            uint ch = Avx2.IsSupported ? CodeByteAvx2<TSet>(c, ref x, ref lanes, known) : CodeByte<TSet>(c, ref x, known);
+            ch = Avx2.IsSupported ? CodeByteAvx2<TSet>(c, ref x, ref lanes, known) : CodeByte<TSet>(c, ref x, known);
+
+            if (guess.N != 0) guess.Learn(ch == next);
 
             /* ---- update the history ---- */
+        Known:
             if (c.Mode == Rc.DEC) s[pos] = (byte)ch;
             if (mode == 3)
             {
@@ -425,6 +530,7 @@ internal sealed unsafe partial class Mix
         _line2 = line2;
         _mptr = mptr;
         _mlen = mlen;
+        _mhist = mhist;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

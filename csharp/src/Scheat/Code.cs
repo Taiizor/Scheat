@@ -208,19 +208,20 @@ internal sealed unsafe class Arm64Code
     private uint _w1, _w2, _w3, _w4;
     private readonly uint[] _same = new uint[256], _same2 = new uint[256];
 
+    /// <summary>The last four bytes were an instruction.</summary>
+    public void Next(uint c4)
+    {
+        _w4 = _w3;
+        _w3 = _w2;
+        _w2 = _w1;
+        _w1 = c4;
+        _same2[c4 >> 24] = _same[c4 >> 24];
+        _same[c4 >> 24] = c4;
+    }
     /// <summary>j: position in the instruction. Returns the selector of the network; near: that of the first probability
     /// map.</summary>
     public uint Contexts(uint* h, int full, uint c4, int j, out uint near)
     {
-        if (j == 0)
-        {
-            _w4 = _w3;
-            _w3 = _w2;
-            _w2 = _w1;
-            _w1 = c4;
-            _same2[c4 >> 24] = _same[c4 >> 24];
-            _same[c4 >> 24] = c4;
-        }
         uint now = c4 & ((1u << (8 * j)) - 1), w1 = _w1, w2 = _w2, op1 = w1 >> 24, op = 256, same = 0, same2 = 0; /* now: this instruction so far */
         int sh = 24 - 8 * j;
         near = op1;

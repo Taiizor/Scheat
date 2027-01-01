@@ -300,4 +300,83 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
             if (same * 2 <= all) Par[i] = 1;
         }
     }
+
+    // ---------- sorted text ----------
+    private const int TEXT_MIN = 64;                    /* segments: with less, the mixer needs less space */
+    private const int TRIAL = 8;                        /* segments */
+    /// <summary>A megabyte: its size when sorted, compared with level 1 (percent); who is tested instead, or -1.</summary>
+    private struct Trial
+    {
+        public int Sorted, Ratio, Like;
+        public bool Yes;
+    }
+
+    /// <summary>Sorting codes prose and databases ten times as fast as the mixer, and as well if there is enough of them;
+    /// program sources, tables and markup need up to a third more space with it. So each megabyte is first compared with what
+    /// the fastest level makes of it, which rules out programs. Then a piece is coded with both; similar neighbours share the
+    /// answer. full, tabBits: the model they are compared with.</summary>
+    public void FindText(Env e, int full, int tabBits)
+    {
+        System.Collections.Generic.List<int> list = [];
+        for (int i = 0; i < Kind.Length; i++) if (Kind[i] == SEG_GEN && Par[i] <= RECORD_MAX) list.Add(i);
+        int cnt = list.Count, chunks = (cnt + CHUNK - 1) / CHUNK;
+        if (cnt < TEXT_MIN) return;
+        Trial[] trial = new Trial[chunks];
+        Pool.Parallel(e, chunks, j =>
+        {
+            if (cnt - j * CHUNK < TRIAL) return;        /* the rest at the end */
+            byte[] t = Middle(j, TRIAL / 2, out _);
+            ref Trial r = ref trial[j];
+            r.Sorted = SortedSize(t);
+            Rc c = Rc.StartEnc();
+            fixed (byte* p = t) Lz.Encode(c, p, t.Length, 1);
+            c.Finish();
+            r.Ratio = (int)(r.Sorted * 100L / (c.Out.N + 1));
+        });
+        int last = -1;
+        for (int j = 0; j < chunks; j++)
+        {
+            ref Trial r = ref trial[j];
+            r.Like = -1;
+            if (cnt - j * CHUNK < TRIAL) { if (j != 0) r.Like = trial[j - 1].Like; break; }
+            if (r.Ratio > 92) continue;
+            bool near = last >= 0 && r.Ratio <= trial[last].Ratio + 5 && trial[last].Ratio <= r.Ratio + 5
+                && r.Sorted <= trial[last].Sorted / 4 * 5 && trial[last].Sorted <= r.Sorted / 4 * 5;
+            if (!near) last = j;
+            r.Like = last;
+        }
+        Pool.Parallel(e, chunks, j =>
+        {
+            if (trial[j].Like != j) return;
+            byte[] t = Middle(j, TRIAL, out int first);
+            long sorted = SortedSize(t);
+            Mix m = new(t.Length, full, tabBits, true);
+            Rc c = Rc.StartEnc();
+            fixed (byte* p = t) for (int k = 0; k < TRIAL; k++) m.Code(c, p, k * SEG, Math.Min((k + 1) * SEG, t.Length), Par[list[first + k]]);
+            c.Finish();
+            trial[j].Yes = sorted * 100 <= c.Out.N * 110L;
+        });
+        int found = 0;
+        for (int i = 0; i < cnt; i++) if (IsText(i)) found++;
+        if (found < TEXT_MIN) return;
+        for (int i = 0; i < cnt; i++) if (IsText(i)) { Kind[list[i]] = SEG_TEXT; Par[list[i]] = 0; }
+
+        bool IsText(int i) => trial[i / CHUNK].Like is >= 0 and int l && trial[l].Yes;
+        /* segments in the middle of a chunk, and the number of the first */
+        byte[] Middle(int j, int count, out int first)
+        {
+            first = j * CHUNK + (Math.Min(CHUNK, cnt - j * CHUNK) - count) / 2;
+            Buf t = new();
+            for (int k = first; k < first + count; k++) t.Put(s.AsSpan(list[k] * (int)SEG, (int)Math.Min(SEG, n - list[k] * SEG)));
+            return t.Span.ToArray();
+        }
+        static int SortedSize(byte[] t)
+        {
+            byte[] sorted = Bwt.Sort(t, t.Length, new uint[Bwt.ROWS]);
+            Rc c = Rc.StartEnc();
+            fixed (byte* p = sorted) Bwt.Code(c, p, sorted.Length);
+            c.Finish();
+            return c.Out.N;
+        }
+    }
 }

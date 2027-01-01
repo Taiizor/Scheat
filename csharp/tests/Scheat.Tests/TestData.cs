@@ -17,7 +17,20 @@ internal static class TestData
     private static readonly string Root = typeof(TestData).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "TestData").Value!;
 
     public static byte[] Load(string dir, string name) => File.ReadAllBytes(Path.Combine(Root, dir, name));
-    public static byte[] Sample(string name) => Load("samples", name);
+    public static byte[] Sample(string name) => name == "generated" ? Generated() : Load("samples", name);
+    /// <summary>Enough text to be sorted, in two sections.</summary>
+    private static byte[] Generated()
+    {
+        byte[] text = Load("samples", "english.txt"), all = new byte[4300000 + 64];
+        uint x = 1;
+        for (int n = 0, k; n < all.Length - 64; n += k)
+        {
+            x = x * 1103515245 + 12345;
+            k = 4 + (int)(x >> 27);
+            text.AsSpan((int)((x >> 8) % (uint)(text.Length - 64)), k).CopyTo(all.AsSpan(n));
+        }
+        return all[..^64];
+    }
 
     public static readonly IReadOnlyList<Vector> Vectors = [.. File.ReadLines(Path.Combine(Root, "vectors", "manifest.txt")).Where(l => l.Length > 0 && l[0] != '#').Select(Parse)];
     public static IEnumerable<string> Names => Vectors.Select(v => v.Name).Distinct();

@@ -23,27 +23,28 @@ internal static unsafe class Frame
     private const int F_STORED = 2;
     private const int F_LAYERS = 4;         /* has layers that versions before 1.2 do not know */
     private const int F_CODE = 8;           /* has layer 6 or segments of machine code: since 1.3 */
+    private const int F_TEXT = 16;          /* has sorted text, or a model that skips: since 1.5 */
     private const uint FORMAT_VERSION = 1;
     private const long T_MAX = 1L << 31;    /* transformed data of one frame */
     private const long SIG_GROUP = 1 << 20;
     private const int MAX_GROUPS = 256, MAX_LAYERS = 8, TAB_BITS_MAX = 22;
     private const long MEMORY_MAX = 65536;  /* MiB; far more than any valid frame needs */
-    private const int CODEC_LZ = 0, CODEC_LITE = 1, CODEC_FULL = 2, CODEC_MAX = 3;
+    private const int CODEC_LZ = 0, CODEC_LITE = 1, CODEC_FULL = 2, CODEC_MAX = 3, CODEC_SKIP = 4; /* the last one is added to the three before it */
     private const int LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = Dedup.LONG, LAYER_SPLIT = 4, LAYER_COPIES = Dedup.COPIES, LAYER_ARM64 = 6;
 
-    private readonly record struct Level(int Codec, int Effort, int TabBits, bool Recompress, bool Signals, bool Dedup, long Group, int MaxGroups, int Frame);
+    private readonly record struct Level(int Codec, int Effort, int TabBits, bool Recompress, bool Signals, bool Dedup, bool Text, long Group, int MaxGroups, int Frame);
     private static readonly Level[] LEVELS = [
-        /*  codec       eff tab  rec    sig    ded    group     groups frame */
-        new(CODEC_LZ,   0,  0,   false, false, false, 0,        1,     64 << 20),
-        new(CODEC_LZ,   1,  0,   false, false, true,  4 << 20,  64,    64 << 20),
-        new(CODEC_LZ,   2,  0,   true,  false, true,  4 << 20,  64,    64 << 20),
-        new(CODEC_LZ,   3,  0,   true,  true,  true,  8 << 20,  64,    64 << 20),
-        new(CODEC_LZ,   4,  0,   true,  true,  true,  8 << 20,  64,    64 << 20),
-        new(CODEC_LZ,   5,  0,   true,  true,  true,  16 << 20, 64,    256 << 20),
-        new(CODEC_LITE, 0,  18,  true,  true,  true,  1 << 19,  32,    256 << 20),
-        new(CODEC_FULL, 0,  18,  true,  true,  true,  1 << 19,  32,    256 << 20),
-        new(CODEC_FULL, 0,  19,  true,  true,  true,  4 << 20,  8,     256 << 20),
-        new(CODEC_MAX,  0,  20,  true,  true,  true,  1 << 30,  1,     512 << 20),
+        /*  codec                   eff tab  rec    sig    ded    text   group     groups frame */
+        new(CODEC_LZ,               0,  0,   false, false, false, false, 0,        1,     64 << 20),
+        new(CODEC_LZ,               1,  0,   false, false, true,  false, 4 << 20,  64,    64 << 20),
+        new(CODEC_LZ,               2,  0,   true,  false, true,  false, 4 << 20,  64,    64 << 20),
+        new(CODEC_LZ,               3,  0,   true,  true,  true,  false, 8 << 20,  64,    64 << 20),
+        new(CODEC_LZ,               4,  0,   true,  true,  true,  false, 8 << 20,  64,    64 << 20),
+        new(CODEC_LZ,               5,  0,   true,  true,  true,  false, 16 << 20, 64,    256 << 20),
+        new(CODEC_SKIP | CODEC_LITE, 0,  18,  true,  true,  true,  true,  1 << 19,  32,    256 << 20),
+        new(CODEC_SKIP | CODEC_FULL, 0,  18,  true,  true,  true,  false, 1 << 19,  32,    256 << 20),
+        new(CODEC_SKIP | CODEC_FULL, 0,  19,  true,  true,  true,  false, 4 << 20,  8,     256 << 20),
+        new(CODEC_SKIP | CODEC_MAX, 0,  20,  true,  true,  true,  false, 1 << 30,  1,     512 << 20),
     ];
     public static int DefaultSize(int level) => LEVELS[level].Frame;
 
@@ -54,6 +55,15 @@ internal static unsafe class Frame
         public long Bytes;
         public Buf Out = new();             /* compressing: the coded stream */
         public int In, InN;                 /* decompressing: its place */
+        public Block? Block;                /* of sorted text, whose jobs are the sections, */
+        public int At;                      /* starting at this segment of the block */
+    }
+    /// <summary>A part of the sorted text that is sorted as a whole: list[SEG_TEXT][I0 .. I0 + Cnt).</summary>
+    private sealed class Block
+    {
+        public int I0, Cnt, Bytes;
+        public byte[] Sorted = [];
+        public readonly uint[] Rows = new uint[Bwt.ROWS];
     }
     private sealed class Plan
     {
@@ -70,6 +80,7 @@ internal static unsafe class Frame
         public int Warm;                    /* segments coded before the groups fork */
         public Job[] Job = [];
         public int Njob;
+        public Block[] Blocks = [];
         public long ModelBytes;
         public Mix? Model;                  /* after the warm-up, cloned by every group */
         public readonly ConcurrentBag<Mix> Spare = []; /* clones that are no longer needed */
@@ -95,14 +106,28 @@ internal static unsafe class Frame
         Job j = p.Job[p.Njob++] = new Job { Kind = kind, I0 = (int)i0, Cnt = (int)(i1 - i0) };
         for (long i = i0; i < i1; i++) j.Bytes += p.SegLen(p.List[kind][i]);
     }
-    /// <summary>Order: warm-up, signals, general groups. Everything but the general groups can start at once: returns the
+    /// <summary>Order: warm-up, sorted text, signals, general groups. Everything but the general groups can start at once: returns the
     /// number of those jobs.</summary>
     private static int MakeJobs(Plan p)
     {
-        int total = 1, first = 0;
-        for (int k = 0; k < SEG_RAW; k++) total += p.Groups[k];
+        int total = 1 + p.Cnt(SEG_TEXT) / Bwt.SECTION, first = 0;
+        for (int k = 0; k < SEG_KINDS; k++) total += p.Groups[k];
         p.Job = new Job[total];
         if (p.Warm != 0) AddJob(p, SEG_GEN, 0, p.Warm);
+        p.Blocks = new Block[p.Groups[SEG_TEXT]];
+        for (int b = 0; b < p.Blocks.Length; b++)
+        {
+            long all = p.Cnt(SEG_TEXT), i0 = all * b / p.Blocks.Length, i1 = all * (b + 1) / p.Blocks.Length, sections = (i1 - i0 + Bwt.SECTION - 1) / Bwt.SECTION;
+            Block x = p.Blocks[b] = new Block { I0 = (int)i0, Cnt = (int)(i1 - i0) };
+            for (long i = 0; i < sections; i++)
+            {
+                AddJob(p, SEG_TEXT, i0 + x.Cnt * i / sections, i0 + x.Cnt * (i + 1) / sections);
+                Job j = p.Job[p.Njob - 1];
+                j.Block = x;
+                j.At = (int)(x.Cnt * i / sections);
+                x.Bytes += (int)j.Bytes;
+            }
+        }
         for (int k = SEG_RAW - 1; k >= SEG_GEN; k--)
         {
             long w = k == SEG_GEN ? p.Warm : 0, m = p.Cnt(k) - w, G = p.Groups[k];
@@ -125,7 +150,7 @@ internal static unsafe class Frame
     /// <summary>Parameter of the segment that continues the same recording.</summary>
     private static uint NextPar(int kind, uint par)
     {
-        if (kind is SEG_PIX8 or SEG_GEN) return par;
+        if (kind is not (SEG_MONO or SEG_STEREO)) return par;
         uint frame = ((par & Sig.S24) != 0 ? 3u : 2u) * (kind == SEG_STEREO ? 2u : 1u);
         return (par & (Sig.PHASE(1) - 1)) | Sig.PHASE(((par >> 15) + frame * SEG - SEG) % frame);
     }
@@ -142,7 +167,8 @@ internal static unsafe class Frame
         if (pre + j.Bytes > Array.MaxLength) Env.Fail(ScheatErrorCode.OutOfMemory);
         byte[] data = GC.AllocateUninitializedArray<byte>((int)(pre + j.Bytes));
         if (fork) Gather(p, list[..p.Warm], data);
-        if (!dec) Gather(p, seg, data.AsSpan((int)pre));
+        if (!dec && j.Kind == SEG_TEXT) j.Block!.Sorted.AsSpan(j.At * (int)SEG, data.Length).CopyTo(data);
+        else if (!dec) Gather(p, seg, data.AsSpan((int)pre));
         fixed (byte* s = data)
         {
             if (j.Kind == SEG_GEN && p.Codec == CODEC_LZ)
@@ -150,10 +176,16 @@ internal static unsafe class Frame
                 if (dec) Lz.Decode(c, s, j.Bytes);
                 else Lz.Encode(c, s, j.Bytes, p.Effort);
             }
+            else if (j.Kind == SEG_TEXT)
+            {
+                uint[] rows = j.Block!.Rows;
+                for (int i = 0; i < rows.Length && j.At == 0; i++) rows[i] = c.Bits(32, rows[i]);
+                Bwt.Code(c, s, data.Length);
+            }
             else if (j.Kind == SEG_GEN)
             {
                 p.Spare.TryTake(out Mix? spare);
-                Mix m = fork ? new Mix(p.Model!, spare) : new Mix(p.ModelBytes, p.Codec - CODEC_LITE, p.TabBits);
+                Mix m = fork ? new Mix(p.Model!, spare) : new Mix(p.ModelBytes, (p.Codec & 3) - CODEC_LITE, p.TabBits, (p.Codec & CODEC_SKIP) != 0);
                 for (int i = 0, k; i < seg.Length; i = k)
                 { /* merge equal neighbours: pixel rows go on */
                     k = i + 1;
@@ -180,7 +212,22 @@ internal static unsafe class Frame
     }
     private static void RunJobs(Env e, Plan p, int first)
     {
+        if (p.In == null)
+        {
+            Pool.Parallel(e, p.Blocks.Length, i =>
+            {
+                Block x = p.Blocks[i];
+                byte[] s = GC.AllocateUninitializedArray<byte>(x.Bytes);
+                Gather(p, p.List[SEG_TEXT].AsSpan(x.I0, x.Cnt), s);
+                x.Sorted = Bwt.Sort(s, s.Length, x.Rows);
+            });
+        }
         Pool.Parallel(e, first, i => RunJob(p, i));
+        foreach (Block x in p.Blocks)
+        {
+            x.Sorted = [];
+            if (p.In != null) Bwt.Restore(e, p.T, p.List[SEG_TEXT], x.I0, x.Cnt, x.Bytes, x.Rows);
+        }
         Pool.Parallel(e, p.Njob - first, i => RunJob(p, first + i));
         p.Model = null;
         p.Spare.Clear();
@@ -225,7 +272,7 @@ internal static unsafe class Frame
         if (p + 2 > n) return ScheatErrorCode.Truncated;
         ulong x = Xxh64(b[..p]);
         if (b[p] != (x & 255) || b[p + 1] != (x >> 8 & 255)) return ScheatErrorCode.Corrupt;
-        if ((h.Flags & ~(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE)) != 0) return ScheatErrorCode.Version; /* features we do not know */
+        if ((h.Flags & ~(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE | F_TEXT)) != 0) return ScheatErrorCode.Version; /* features we do not know */
         if (h.Level > 9 || v[0] > FRAME_MAX || v[2] > MEMORY_MAX) return ScheatErrorCode.Corrupt;
         h.Content = v[0];
         h.Body = v[1];
@@ -253,12 +300,14 @@ internal static unsafe class Frame
     /// undoing the layers). scratch: extra memory for rebuilding the most demanding stream.</summary>
     private static long PlanMemory(Plan p, long content, ReadOnlySpan<Layer> l, long scratch)
     {
-        long m = l.Length != 0 ? p.N : 0, stage = 0;
+        long m = l.Length != 0 ? p.N : 0, coding = 0, stage = 0;
         if (p.Groups[SEG_GEN] != 0)
         {
-            long model = p.Codec == CODEC_LZ ? Lz.MEMORY : Mix.Memory(p.ModelBytes, p.Codec - CODEC_LITE, p.TabBits);
-            m += p.Bytes[SEG_GEN] / p.Groups[SEG_GEN] + (p.Warm != 0 ? 2 * model : model);
+            long model = p.Codec == CODEC_LZ ? Lz.MEMORY : Mix.Memory(p.ModelBytes, (p.Codec & 3) - CODEC_LITE, p.TabBits, (p.Codec & CODEC_SKIP) != 0);
+            coding = p.Bytes[SEG_GEN] / p.Groups[SEG_GEN] + (p.Warm != 0 ? 2 * model : model);
         }
+        if (p.Groups[SEG_TEXT] != 0) coding = Math.Max(coding, Bwt.Memory(p.Bytes[SEG_TEXT] / p.Groups[SEG_TEXT] + SEG));
+        m += coding;
         for (int i = 0; i < l.Length; i++) stage = Math.Max(stage, LayerMemory(l, i, p.N));
         return content + Math.Max(m, stage + scratch);
     }
@@ -331,6 +380,7 @@ internal static unsafe class Frame
         /* 2. how is each segment modelled? */
         Analysis A = new(cur, cn, hints, L.Codec != CODEC_LZ, L.Signals);
         A.Run(e);
+        if (L.Text) A.FindText(e, (L.Codec & 3) - CODEC_LITE, L.TabBits);
         Plan p = new()
         {
             T = new ArraySegment<byte>(cur, 0, cn),
@@ -353,6 +403,8 @@ internal static unsafe class Frame
             if (p.Warm + G > p.Cnt(SEG_GEN)) { p.Warm = 0; p.Groups[SEG_GEN] = 1; }
         }
         for (int k = SEG_MONO; k < SEG_RAW; k++) p.Groups[k] = p.Cnt(k) != 0 ? (int)Math.Clamp(p.Bytes[k] / SIG_GROUP, 1, MAX_GROUPS) : 0;
+        p.Groups[SEG_TEXT] = (p.Cnt(SEG_TEXT) + Bwt.BLOCK - 1) / Bwt.BLOCK;
+        int text = p.Cnt(SEG_TEXT) != 0 || (p.Cnt(SEG_GEN) != 0 && (p.Codec & CODEC_SKIP) != 0) ? F_TEXT : 0;
         RunJobs(e, p, MakeJobs(p));
 
         /* 4. write it all down */
@@ -365,14 +417,14 @@ internal static unsafe class Frame
             k = i + 1;
             while (k < p.Nseg && p.Kind[k] == p.Kind[i] && Continues(p, k - 1, k)) k++;
             b.Varint((ulong)(k - i - 1) << 3 | p.Kind[i]);
-            if (p.Kind[i] != SEG_RAW) b.Varint(p.Par[i]);
+            if (p.Kind[i] < SEG_RAW) b.Varint(p.Par[i]);
         }
         if (p.Cnt(SEG_GEN) != 0)
         {
             b.U8((uint)p.Codec << 5 | (uint)p.TabBits);
             b.Varint((ulong)p.Warm);
         }
-        for (int k = 0; k < SEG_RAW; k++) if (p.Cnt(k) != 0) b.Varint((ulong)p.Groups[k]);
+        for (int k = 0; k < SEG_KINDS; k++) if (k != SEG_RAW && p.Cnt(k) != 0) b.Varint((ulong)p.Groups[k]);
         for (int i = 0; i < p.Njob; i++) b.Varint((ulong)p.Job[i].Out.N);
         long total = b.N + p.Bytes[SEG_RAW] + 8;
         for (int i = 0; i < nl; i++) total += layer[i].Sn;
@@ -381,7 +433,7 @@ internal static unsafe class Frame
         for (int i = 0; i < nl; i++) if (layer[i].Id >= LAYER_SPLIT) flags |= layer[i].Id == LAYER_ARM64 ? F_CODE : F_LAYERS;
         for (int i = 0; i < p.Nseg; i++) if (p.Kind[i] == SEG_GEN && p.Par[i] >= PAR_CODE) flags |= F_CODE;
         o.Need(total + HEADER_MAX);
-        PutHeader(o, level, flags, n, total, (PlanMemory(p, n, layer[..nl], scratch) + (1 << 20) - 1) >> 20);
+        PutHeader(o, level, flags | text, n, total, (PlanMemory(p, n, layer[..nl], scratch) + (1 << 20) - 1) >> 20);
         o.Put(b.Span);
         for (int i = 0; i < nl; i++) o.Put(layer[i].Side.AsSpan(0, layer[i].Sn));
         for (int i = 0; i < p.Njob; i++) o.Put(p.Job[i].Out.Span);
@@ -439,8 +491,8 @@ internal static unsafe class Frame
         {
             ulong v = r.Varint(), cnt = (v >> 3) + 1, par = 0;
             int kind = (int)(v & 7);
-            if (kind >= SEG_KINDS || cnt > (ulong)(p.Nseg - i)) Env.Corrupt();
-            if (kind != SEG_RAW)
+            if (kind >= SEG_KINDS || cnt > (ulong)(p.Nseg - i) || (kind == SEG_TEXT && (h.Flags & F_TEXT) == 0)) Env.Corrupt();
+            if (kind < SEG_RAW)
             {
                 par = r.Varint();
                 if (par >> 32 != 0) Env.Corrupt();
@@ -461,14 +513,14 @@ internal static unsafe class Frame
             p.Codec = (int)(v >> 5);
             p.TabBits = (int)(v & 31);
             ulong w = r.Varint();
-            if (p.Codec > CODEC_MAX || p.TabBits > TAB_BITS_MAX || (p.Codec != CODEC_LZ && p.TabBits < 10) || w > (ulong)gen || (p.Codec == CODEC_LZ && w != 0)) Env.Corrupt();
+            if (p.Codec == CODEC_SKIP || (p.Codec > CODEC_SKIP && (h.Flags & F_TEXT) == 0) || p.TabBits > TAB_BITS_MAX || (p.Codec != CODEC_LZ && p.TabBits < 10) || w > (ulong)gen || (p.Codec == CODEC_LZ && w != 0)) Env.Corrupt();
             p.Warm = (int)w;
         }
-        for (int k = 0; k < SEG_RAW; k++)
+        for (int k = 0; k < SEG_KINDS; k++)
         {
-            if (p.Cnt(k) == 0) continue;
+            if (k == SEG_RAW || p.Cnt(k) == 0) continue;
             ulong g = r.Varint();
-            if (g == 0 || g > MAX_GROUPS || (int)g + (k != 0 ? 0 : p.Warm) > p.Cnt(k)) Env.Corrupt();
+            if (g == 0 || g > MAX_GROUPS || (int)g + (k != 0 ? 0 : p.Warm) > p.Cnt(k) || (k == SEG_TEXT && p.Cnt(k) > (int)g * Bwt.BLOCK)) Env.Corrupt();
             p.Groups[k] = (int)g;
         }
         int first = MakeJobs(p);

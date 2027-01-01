@@ -9,7 +9,7 @@ namespace Scheat.Tests;
 public class RoundTripTests
 {
     /* the samples called memory.* expand a lot and are there for the figure in the header: see the conformance tests */
-    public static TheoryData<string> Names => [.. TestData.Names.Where(n => !n.StartsWith("memory.", StringComparison.Ordinal))];
+    public static TheoryData<string> Names => [.. TestData.Names.Where(n => !n.StartsWith("memory.", StringComparison.Ordinal) && n != "generated")];
 
     /// <summary>The levels and settings the vectors do not cover.</summary>
     [Theory, MemberData(nameof(Names))]

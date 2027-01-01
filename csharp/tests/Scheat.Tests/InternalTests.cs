@@ -39,6 +39,44 @@ public unsafe class InternalTests
     }
 
     [Fact]
+    public void SortedText()
+    {
+        Rng rng = new();
+        foreach (int n in new[] { 1, 2, 3, 10, 1000, 2999, 40000, 150001 })
+        {
+            for (int kind = 0; kind < 5; kind++)
+            {
+                byte[] s = new byte[n];
+                for (int i = 0; i < n; i++)
+                    s[i] = (byte)(kind == 0 ? 7 : kind == 1 ? i % 3 : kind == 2 ? rng.Next(2) : kind == 3 ? rng.Next(256) : "abracadabra, simsalabim"[i % 23] ^ (rng.Next(40) == 0 ? 1 : 0));
+                uint[] rows = new uint[Bwt.ROWS];
+                byte[] sorted = Bwt.Sort(s, n, rows);
+                if (n < 3000)
+                {   /* the order of the suffixes, the slow way */
+                    int[] all = new int[n + 1];
+                    for (int i = 0; i <= n; i++) all[i] = i;
+                    Array.Sort(all, (a, b) => s.AsSpan(a).SequenceCompareTo(s.AsSpan(b)));
+                    int k = 0;
+                    foreach (int i in all) if (i > 0) Assert.Equal(s[i - 1], sorted[k++]);
+                }
+                Rc c = Rc.StartEnc();
+                fixed (byte* p = sorted) Bwt.Code(c, p, n);
+                c.Finish();
+                int[] list = new int[(n + Common.SEG - 1) / Common.SEG];
+                for (int i = 0; i < list.Length; i++) list[i] = i;
+                foreach (int threads in new[] { 1, 3, 8 })
+                {
+                    byte[] u = new byte[n];
+                    fixed (byte* p = u) Bwt.Code(Rc.StartDec(c.Out.B, 0, c.Out.N), p, n);
+                    Check.Equal(sorted, u, "coded");
+                    Bwt.Restore(new Env(threads, default), u, list, 0, list.Length, n, rows);
+                    Check.Equal(s, u, $"{n} bytes, kind {kind}, {threads} threads");
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void Checksums()
     {
         byte[] t = Encoding.ASCII.GetBytes("123456789");

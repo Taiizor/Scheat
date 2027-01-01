@@ -6,6 +6,21 @@ All notable changes are listed here. The project follows
 
 ## [Unreleased]
 
+Programs become smaller again: those for ARM64 at all levels, and all at levels 6 to 9.
+
+### Added
+
+- Machine code for ARM64 is recognised wherever it is. Calls, distant jumps and the addresses of data, which
+  ARM64 splits between two instructions, are made absolute and stored separately. Until now, only calls in
+  complete program files were converted.
+- Levels 6 to 9 model x86 and ARM64 code by instructions instead of bytes, at the same speed.
+
+### Changed
+
+- **Archives with ARM64 programs, and at levels 6 to 9 those with any programs, need Scheat 1.3 or newer.**
+  Older versions refuse them and say that the file was written by a newer version. Everything else, and
+  programs for x86 at levels 1 to 5, can still be read by Scheat 1.2. Files of all older versions can be read.
+
 ## [1.2.0]
 
 Programs become much smaller, and large inputs are compressed several times faster.

@@ -54,7 +54,8 @@ def write(r, programs, path):
     if apps:
         n = sum(a["bytes"] for a in apps.values())
         w(f"\n## Whole applications\n\n{len(apps)} applications as they are installed, {mb(n)} MB in {sum(a['files'] for a in apps.values()):,} files, compressed as directories. "
-          "They were picked once for this comparison, **not used during development**, and none was left out. Here every program may use all 4 processors, and 7-Zip and RAR "
+          "They were picked once for this comparison, **not used during development**, and none was left out. Two of them share code with programs that were: "
+          "Node.js contains V8, as Chromium does, and the Rust compiler contains LLVM, in other versions or for other systems. Here every program may use all 4 processors, and 7-Zip and RAR "
           "may use their large dictionaries. Sizes in MB; time and the highest memory use over all applications.\n")
         rows = []
         for p in next(iter(apps.values()))["results"]:

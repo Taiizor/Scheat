@@ -61,7 +61,8 @@ const LOOK: usize = 256;
 struct Block {
     /// Percent of usual opcodes.
     score: u32,
-    refs: u32,
+    /// What hardly occurs in other data.
+    signs: u32,
     /// Where instructions start, modulo 4.
     phase: usize,
     code: bool,
@@ -78,14 +79,17 @@ fn look(b: &[u8], k: usize, usual: &[u8; 256]) -> Block {
         c[(i + 1) & 3] += usual[x as usize] as u32;
     }
     let phase = (1..4).fold(0, |f, i| if c[i] > c[f] { i } else { f });
-    let mut refs = 0;
+    let mut signs = 0;
     for i in (a + phase..end).step_by(4).take_while(|i| i + 4 <= b.len()) {
         let w = le32(b, i);
-        let d = imm26(w);
-        let call = w >> 26 == CALL >> 26 && d != 0 && (-(1 << 24)..1 << 24).contains(&d);
-        refs += (call || is_adrp(w) || w == 0xd65f_03c0) as u32; // RET
+        // RET; STP or LDP of x29 and x30 on the stack
+        signs += (w == 0xd65f_03c0 || w & 0xfe00_7fff == 0xa800_7bfd) as u32;
+        if is_adrp(w) && i + 8 <= b.len() {
+            let x = le32(b, i + 4);
+            signs += (reg_n(x) == reg_d(w) && offset_shift(x).is_some()) as u32;
+        }
     }
-    Block { score: c[phase] * 400 / (end - a) as u32, refs, phase, code: false }
+    Block { score: c[phase] * 400 / (end - a) as u32, signs, phase, code: false }
 }
 fn find_code(threads: usize, b: &[u8], h: &Hints) -> Vec<Block> {
     let blocks = b.len().div_ceil(BLOCK);
@@ -96,7 +100,7 @@ fn find_code(threads: usize, b: &[u8], h: &Hints) -> Vec<Block> {
     let mut k: Vec<Block> =
         parallel_map(threads, blocks.div_ceil(LOOK), |j| (j * LOOK..((j + 1) * LOOK).min(blocks)).map(|i| look(b, i, &usual)).collect::<Vec<_>>()).concat();
     for (i, x) in k.iter_mut().enumerate() {
-        x.code = x.score >= 45 && x.refs >= 4 && h.at(i * BLOCK, ((i + 1) * BLOCK).min(b.len())).is_none();
+        x.code = x.score >= 45 && x.signs >= 4 && h.at(i * BLOCK, ((i + 1) * BLOCK).min(b.len())).is_none();
     }
     // the edges of code, and small gaps
     for i in 1..blocks {

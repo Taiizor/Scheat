@@ -38,7 +38,8 @@ internal static class Arm64
     private const int LOOK = 256;               /* blocks per job */
     private struct Block
     {
-        public int Score, Refs;                 /* Score: percent of usual opcodes */
+        public int Score;                       /* percent of usual opcodes */
+        public int Signs;                       /* what hardly occurs in other data */
         public int Phase;                       /* where instructions start, modulo 4 */
         public bool Code;
     }
@@ -62,8 +63,10 @@ internal static class Arm64
         for (long i = a + x.Phase; i < end && i + 4 <= b.Length; i += 4)
         {
             uint w = Le32(b, i);
-            int d = Imm26(w);
-            if ((w >> 26 == CALL >> 26 && d != 0 && d >= -(1 << 24) && d < 1 << 24) || IsAdrp(w) || w == 0xd65f03c0) x.Refs++; /* RET */
+            if (w == 0xd65f03c0 || (w & 0xfe007fff) == 0xa8007bfd) x.Signs++; /* RET; STP or LDP of x29 and x30 on the stack */
+            if (!IsAdrp(w) || i + 8 > b.Length) continue;
+            uint y = Le32(b, i + 4);
+            if (RegN(y) == RegD(w) && OffsetShift(y) >= 0) x.Signs++;
         }
         x.Score = c[x.Phase] * 400 / (int)(end - a);
         return x;
@@ -76,7 +79,7 @@ internal static class Arm64
         {
             for (int i = j * LOOK; i < Math.Min((j + 1) * LOOK, blocks); i++) k[i] = Look(b.AsSpan(0, n), i);
         });
-        for (int i = 0; i < blocks; i++) k[i].Code = k[i].Score >= 45 && k[i].Refs >= 4 && !h.At((long)i * BLOCK, Math.Min((i + 1L) * BLOCK, n), out _);
+        for (int i = 0; i < blocks; i++) k[i].Code = k[i].Score >= 45 && k[i].Signs >= 4 && !h.At((long)i * BLOCK, Math.Min((i + 1L) * BLOCK, n), out _);
         /* the edges of code, and small gaps */
         bool Joins(int i, int j) => k[i].Score >= 30 && k[j].Code && k[i].Phase == k[j].Phase;
         for (int i = 1; i < blocks; i++) k[i].Code |= Joins(i, i - 1);

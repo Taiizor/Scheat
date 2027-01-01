@@ -15,12 +15,14 @@ input ── frames (64-512 MiB) ── layers ── segments (32 KB) ── gr
 | Public API, frames, jobs | `frame.c` | `frame.rs`, `lib.rs` | `frame.go`, `scheat.go` | `Frame.cs`, `ScheatCodec.cs` |
 | Finding and rebuilding streams | `recompress.c` | `recompress.rs` | `recompress.go` | `Recompress.cs` |
 | Deflate / JPEG / GIF | `deflate.c`, `jpeg.c`, `gif.c` | `deflate.rs`, `jpeg.rs`, `gif.rs` | `deflate.go`, `jpeg.go`, `gif.go` | `Deflate.cs`, `Jpeg.cs`, `Gif.cs` |
-| Machine code (x86) | `split.c` | `split.rs` | `split.go` | `Split.cs` |
-| Branch filter (ARM64), long repeats | `filters.c` | `filters.rs` | `filters.go` | `Filters.cs` |
+| Addresses in x86 code | `split.c` | `split.rs` | `split.go` | `Split.cs` |
+| Addresses in ARM64 code | `arm64.c` | `arm64.rs` | `arm64.go` | `Arm64.cs` |
+| Long repeats, old branch filter | `filters.c` | `filters.rs` | `filters.go` | `Filters.cs` |
 | Uncompressed pictures and sound | `media.c` | `media.rs` | `media.go` | `Media.cs` |
 | Choosing a model per segment | `analyse.c` | `analyse.rs` | `analyse.go` | `Analyse.cs` |
 | Dictionary coder (levels 1-5) | `lz.c` | `lz.rs` | `lz.go` | `Lz.cs` |
 | Context mixing (levels 6-9) | `mix.c`, `mix_code.inc` | `mix.rs` | `mix.go` | `Mix.cs` |
+| Contexts for machine code | `code.h`, `mix_code.inc` | `code.rs` | `code.go` | `Code.cs` |
 | Signal coder | `sampled.c`, `rls.h` | `sampled.rs`, `rls.rs` | `sampled.go`, `rls.go` | `Sampled.cs`, `Rls.cs` |
 | Tables, coder, checksums | `common.c`, `common.h` | `common.rs` | `common.go` | `Common.cs` |
 
@@ -45,7 +47,9 @@ With context mixing, more than four groups are only formed if each gets 8 MiB, a
 four, so that no processor waits for the last ones.
 
 Layers are applied at every level except 0. Machine code is recognised by its content, not by file
-headers: programs inside archives, installers and parts of programs count, too.
+headers: programs inside archives, installers and parts of programs count, too. The layers that take the
+addresses out also tell the mixing model where code is. There, the model predicts instructions instead of
+bytes: which opcodes came before, which registers they used, and what the same opcode looked like last time.
 
 ## Principles
 

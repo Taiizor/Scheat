@@ -32,7 +32,8 @@ static int offset_shift(u32 w) {
 
 /* ---------- recognising code ---------- */
 #define LOOK 256                                    /* blocks per job */
-typedef struct { u8 score, refs, phase, code; } Block; /* score: percent of usual opcodes; phase: where instructions start, modulo 4 */
+/* score: percent of usual opcodes; signs: what hardly occurs in other data; phase: where instructions start, modulo 4 */
+typedef struct { u8 score, signs, phase, code; } Block;
 typedef struct { const u8 *b; size_t n; Block *k; u8 usual[256]; } Look;
 
 static void look(void *ctx, int job) {
@@ -41,15 +42,18 @@ static void look(void *ctx, int job) {
     const size_t last = min_sz(((size_t)job + 1) * LOOK * BLOCK, L->n);
     for (size_t k = (size_t)job * LOOK; k * BLOCK < last; k++) {
         const size_t a = k * BLOCK, end = min_sz(a + BLOCK, L->n);
-        u32 c[4] = { 0 }, f = 0, refs = 0;
+        u32 c[4] = { 0 }, f = 0, signs = 0;
         for (size_t i = a; i < end; i++) c[(i + 1) & 3] += L->usual[b[i]];
         for (u32 i = 1; i < 4; i++) if (c[i] > c[f]) f = i;
         for (size_t i = a + f; i < end && i + 4 <= L->n; i += 4) {
             const u32 w = le32(b + i);
-            const i32 d = imm26(w);
-            refs += (w >> 26 == CALL >> 26 && d && d >= -(1 << 24) && d < 1 << 24) || IS_ADRP(w) || w == 0xd65f03c0u; /* RET */
+            signs += w == 0xd65f03c0u || (w & 0xfe007fffu) == 0xa8007bfdu; /* RET; STP or LDP of x29 and x30 on the stack */
+            if (IS_ADRP(w) && i + 8 <= L->n) {
+                const u32 x = le32(b + i + 4);
+                signs += REG_N(x) == REG_D(w) && offset_shift(x) >= 0;
+            }
         }
-        L->k[k] = (Block){ (u8)(c[f] * 400 / (u32)(end - a)), (u8)(refs > 255 ? 255 : refs), (u8)f, 0 };
+        L->k[k] = (Block){ (u8)(c[f] * 400 / (u32)(end - a)), (u8)(signs > 255 ? 255 : signs), (u8)f, 0 };
     }
 }
 static Block *find_code(Env *e, int threads, const u8 *b, size_t n, const Hints *h, size_t blocks) {
@@ -60,7 +64,7 @@ static Block *find_code(Env *e, int threads, const u8 *b, size_t n, const Hints 
     sch_parallel(threads, (int)((blocks + LOOK - 1) / LOOK), look, &L);
     Block *k = L.k;
     for (size_t i = 0; i < blocks; i++)
-        k[i].code = k[i].score >= 45 && k[i].refs >= 4 && !(h->n && hint_at(h, i * BLOCK, min_sz((i + 1) * BLOCK, n)));
+        k[i].code = k[i].score >= 45 && k[i].signs >= 4 && !(h->n && hint_at(h, i * BLOCK, min_sz((i + 1) * BLOCK, n)));
     /* the edges of code, and small gaps */
 #define JOINS(i, j) (k[j].code && k[i].phase == k[j].phase)
     for (size_t i = 1; i < blocks; i++) k[i].code |= k[i].score >= 30 && JOINS(i, i - 1);

@@ -45,9 +45,10 @@ func offsetShift(w uint32) int {
 // ---------- recognising code ----------
 
 type armBlock struct {
-	score, refs int // score: percent of usual opcodes
-	phase       int // where instructions start, modulo 4
-	code        bool
+	score int // percent of usual opcodes
+	signs int // what hardly occurs in other data
+	phase int // where instructions start, modulo 4
+	code  bool
 }
 
 var armUsual = func() (t [256]uint8) {
@@ -71,9 +72,13 @@ func armLook(b []byte, k int) (x armBlock) {
 	}
 	for i := a + x.phase; i < end && i+4 <= len(b); i += 4 {
 		w := le32(b[i:])
-		d := imm26(w)
-		if w>>26 == armCall>>26 && d != 0 && d >= -1<<24 && d < 1<<24 || isAdrp(w) || w == 0xd65f03c0 { // RET
-			x.refs++
+		if w == 0xd65f03c0 || w&0xfe007fff == 0xa8007bfd { // RET; STP or LDP of x29 and x30 on the stack
+			x.signs++
+		}
+		if isAdrp(w) && i+8 <= len(b) {
+			if y := le32(b[i+4:]); y>>5&31 == w&31 && offsetShift(y) >= 0 {
+				x.signs++
+			}
 		}
 	}
 	x.score = c[x.phase] * 400 / (end - a)
@@ -90,7 +95,7 @@ func findARM64(threads int, b []byte, h *hints) []armBlock {
 		fail(err)
 	}
 	for i := range k {
-		k[i].code = k[i].score >= 45 && k[i].refs >= 4 && h.at(i*codeBlock, min((i+1)*codeBlock, len(b))) == nil
+		k[i].code = k[i].score >= 45 && k[i].signs >= 4 && h.at(i*codeBlock, min((i+1)*codeBlock, len(b))) == nil
 	}
 	// the edges of code, and small gaps
 	joins := func(x, y *armBlock) bool { return x.score >= 30 && y.code && x.phase == y.phase }

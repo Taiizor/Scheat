@@ -322,11 +322,11 @@ def arm64_code(size, page):
 save("arm64.bin", arm64_code(61440, 0) + text[:8192] + text[:1] + arm64_code(40960, 2976) + text[8193:16384] + arm64_code(12291, 1024) + noise[:3])
 
 def floats():
-    """Small floating point numbers, whose first byte is a usual ARM64 opcode, with as many signs of code as are just not enough."""
-    words = [struct.unpack("<I", struct.pack("<f", R.uniform(0.0325, 0.12)))[0] if R.random() < 0.997 else 0x90000000 | R.randrange(1 << 24) for _ in range(10240)]
-    for block in range(10):
-        for k in R.sample(range(1023), 3): words[block * 1024 + k] = 0xD65F03C0
-    return struct.pack("<10240I", *words)
+    """Small floating point numbers, whose first byte is a usual ARM64 opcode, with a few signs of code, but not enough."""
+    words = [struct.unpack("<I", struct.pack("<f", R.uniform(0.0325, 0.12)))[0] if R.random() < 0.99 else 0x90000000 | R.randrange(1 << 24) for _ in range(20480)]
+    for block in range(20):
+        for k in R.sample(range(1023), 1): words[block * 1024 + k] = 0xD65F03C0
+    return struct.pack("<20480I", *words)
 save("floats.bin", floats())
 
 # not part of the vectors: expands enormously, twice. The encoder must stay within the decoder's limits.

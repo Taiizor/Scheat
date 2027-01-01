@@ -38,6 +38,7 @@ public class ConformanceTests
     /// <summary>Archives of earlier versions must stay readable.</summary>
     [Theory]
     [InlineData("program.exe", 3), InlineData("program.exe", 7), InlineData("mixed.bin", 7)]
+    [InlineData("arm64.elf", 3), InlineData("machine.bin", 7), InlineData("copies.gz", 7)]
     public void ReadsOldArchives(string name, int level) =>
         Check.Equal(TestData.Sample(name), ScheatCodec.Decompress(TestData.Load("old", $"{name}.{level}.scheat")), $"{name}.{level}");
 }

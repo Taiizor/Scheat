@@ -194,6 +194,9 @@ internal static unsafe class Common
     /// <summary>Size of a segment.</summary>
     public const int SEG = 32768;
     public const int SEG_GEN = 0, SEG_MONO = 1, SEG_STEREO = 2, SEG_PIX8 = 3, SEG_RAW = 4, SEG_KINDS = 5;
+    /// <summary>Parameters of machine code among the general segments: PAR_CODE and above. Only in hints and for context
+    /// mixing. PAR_X86 + 1: 64-bit. PAR_ARM64 + position of the first instruction modulo 4.</summary>
+    public const uint PAR_CODE = 65536, PAR_X86 = PAR_CODE, PAR_ARM64 = PAR_CODE | 4;
 
     public static uint Le32(ReadOnlySpan<byte> b, long i) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice((int)i, 4));
     public static uint Be32(ReadOnlySpan<byte> b, long i) => BinaryPrimitives.ReadUInt32BigEndian(b.Slice((int)i, 4));

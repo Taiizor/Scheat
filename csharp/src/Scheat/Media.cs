@@ -28,6 +28,12 @@ internal sealed class Hints
         if (N == _h.Length) Array.Resize(ref _h, N * 2);
         _h[N++] = new Hint { A = a, End = end, Kind = (byte)kind, Par = par };
     }
+    /// <summary>Regions of machine code.</summary>
+    public void AddCode(System.Collections.Generic.List<(long A, long End, uint Par)> list)
+    {
+        foreach ((long a, long end, uint par) in list) Add(a, end, SEG_GEN, par);
+        Sort();
+    }
     public void Pixels(long a, long end, long row, long bpp)
     {
         if (row < 32 || row > Pix.ROW_MAX || end < a + 2 * row) return;
@@ -42,9 +48,20 @@ internal sealed class Hints
         {
             Hint x = _h[i];
             while (k < ed.Length && ed[k].At + ed[k].Del <= x.A) { shift += ed[k].Ins - ed[k].Del; k++; }
-            if (k < ed.Length && ed[k].At < x.End) continue;    /* touched: forget it */
-            x.A += shift;
-            x.End += shift;
+            if (k < ed.Length && ed[k].At < x.End)
+            {
+                if (x.Par < PAR_CODE) continue;                     /* touched: forget it */
+                if (ed[k].At < x.A) x.A = ed[k].At + ed[k].Ins;     /* but code stays code */
+                x.A += shift;
+                for (; k < ed.Length && ed[k].At + ed[k].Del <= x.End; k++) shift += ed[k].Ins - ed[k].Del;
+                if (k < ed.Length) x.End = Math.Min(x.End, ed[k].At);
+                x.End += shift;
+            }
+            else
+            {
+                x.A += shift;
+                x.End += shift;
+            }
             _h[o++] = x;
         }
         N = o;

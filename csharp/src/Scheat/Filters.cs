@@ -1,4 +1,4 @@
-// Branch filter for ARM64 executables, and removal of long repeats (filters.c).
+// Removal of long repeats, and the branch filter of old archives (filters.c).
 // Copyright (c) 2026 Taiizor. MIT License.
 using System;
 using System.Buffers.Binary;
@@ -6,15 +6,13 @@ using static Scheat.Common;
 
 namespace Scheat;
 
-/// <summary>Calls and jumps hold distances relative to their own position. Turned into absolute targets, calls of
-/// the same function look the same everywhere.</summary>
+/// <summary>Only for old archives: relative call targets were made absolute, in place. Encoders used it for x86 before 1.2
+/// and for ARM64 before 1.3; <see cref="Split"/> and <see cref="Arm64"/> do this better now.</summary>
 internal static class Branch
 {
     private const int X86 = 1, ARM64 = 2;
-    private readonly record struct Region(long A, long Len);
 
-    /// <summary>Only for archives made before 1.2; now the split layer does this better. The encoder walked
-    /// backwards.</summary>
+    /// <summary>The encoder walked backwards.</summary>
     private static void InverseX86(Span<byte> p)
     {
         for (int i = 0; i <= p.Length - 5; i++)
@@ -29,109 +27,13 @@ internal static class Branch
             }
         }
     }
-    private static void CodeArm64(Span<byte> p, bool inverse)
+    private static void InverseArm64(Span<byte> p)
     {
         for (int i = 0; i <= p.Length - 4; i += 4)
         {
             uint v = Le32(p, i);
-            if (v >> 26 != 0x25) continue;                          /* BL */
-            uint t = (inverse ? v - (uint)(i >> 2) : v + (uint)(i >> 2)) & 0x3ffffff;
-            BinaryPrimitives.WriteUInt32LittleEndian(p.Slice(i, 4), 0x25u << 26 | t);
+            if (v >> 26 == 0x25) BinaryPrimitives.WriteUInt32LittleEndian(p.Slice(i, 4), 0x25u << 26 | ((v - (uint)(i >> 2)) & 0x3ffffff)); /* BL */
         }
-    }
-
-    /// <summary>Executable parts of the ARM64 program that starts at i; the end of the data may cut them off. Returns
-    /// their number.</summary>
-    private static int Regions(ReadOnlySpan<byte> b, long i, Span<Region> o, ref long skip)
-    {
-        int c = 0, max = o.Length;
-        ReadOnlySpan<byte> p = b[(int)i..];
-        long m = p.Length;
-        if (p[0] == 'M' && p[1] == 'Z')
-        {                           /* Windows: PE */
-            long pe = Le32(p, 60);
-            if (pe < 64 || pe > 4096 || pe + 24 > m || !At(p, pe, "PE\0\0"u8)) return 0;
-            if (Le16(p, pe + 4) != 0xaa64) return 0;
-            uint ns = Le16(p, pe + 6), opt = Le16(p, pe + 20);
-            for (uint k = 0; k < ns && k < 96 && c < max; k++)
-            {
-                long s = pe + 24 + opt + 40L * k;
-                if (s + 40 > m) break;
-                long len = Le32(p, s + 16), off = Le32(p, s + 20);
-                if ((Le32(p, s + 36) & 0x20) == 0 || off > m) continue; /* IMAGE_SCN_CNT_CODE */
-                o[c++] = new Region(i + off, Math.Min(len, m - off));
-            }
-        }
-        else if (At(p, 0, "\x7f"u8) && At(p, 1, "ELF"u8) && p[5] == 1)
-        { /* Linux and others: little-endian ELF */
-            bool w64 = p[4] == 2;
-            if (Le16(p, 18) != 183) return 0;
-            long ph = Le32(p, w64 ? 32 : 28), es = Le16(p, w64 ? 54 : 42), cnt = Le16(p, w64 ? 56 : 44);
-            for (long k = 0; k < cnt && k < 64 && c < max; k++)
-            {
-                long s = ph + es * k;
-                if (es < 32 || s + 56 > m) break;
-                uint flags = Le32(p, s + (w64 ? 4 : 24));
-                long off = Le32(p, s + (w64 ? 8 : 4)), len = Le32(p, s + (w64 ? 32 : 16));
-                if (Le32(p, s) != 1 || (flags & 1) == 0 || off > m) continue; /* PT_LOAD, executable */
-                o[c++] = new Region(i + off, Math.Min(len, m - off));
-            }
-        }
-        else if (Le32(p, 0) == 0xfeedfacf)
-        {                      /* macOS: 64-bit Mach-O */
-            if (Le32(p, 4) != 0x0100000c) return 0;
-            uint cmds = Le32(p, 16);
-            long s = 32;
-            for (uint k = 0; k < cmds && k < 64 && c < max; k++)
-            {
-                if (s + 72 > m) break;
-                long l = Le32(p, s + 4);
-                if (Le32(p, s) == 0x19 && At(p, s + 8, "__TEXT\0"u8))
-                {
-                    long off = Le32(p, s + 40), len = Le32(p, s + 48);
-                    if (off <= m) o[c++] = new Region(i + off, Math.Min(len, m - off));
-                }
-                if (l < 8 || l > m - s) break;
-                s += l;
-            }
-        }
-        for (int k = 0; k < c; k++) skip = Math.Max(skip, o[k].A + o[k].Len - i);
-        return c;
-    }
-
-    /// <summary>Returns the filtered data: b itself if <paramref name="owned"/>, else a copy. Null: nothing to do.</summary>
-    public static byte[]? Forward(byte[] b, int n, bool owned, Buf side)
-    {
-        long end = 0;
-        ulong regions = 0;
-        Buf list = new();
-        Span<Region> c = stackalloc Region[96];
-        for (long i = 0; i + 256 < n;)
-        {
-            long skip = 0;
-            int k = 0;
-            byte c0 = b[i], c1 = b[i + 1];
-            if ((c0 == 'M' && c1 == 'Z') || (c0 == 0x7f && c1 == 'E') || (c0 == 0xcf && c1 == 0xfa)) k = Regions(b.AsSpan(0, n), i, c, ref skip);
-            for (int j = 0; j < k; j++)
-            {
-                if (c[j].A < end || c[j].Len < 64) continue;        /* regions must be ordered and disjoint */
-                if (!owned)
-                { /* never touch the caller's data */
-                    b = b.AsSpan(0, n).ToArray();
-                    owned = true;
-                }
-                CodeArm64(b.AsSpan((int)c[j].A, (int)c[j].Len), false);
-                list.Varint((ulong)(c[j].A - end));
-                list.Varint((ulong)c[j].Len << 2 | ARM64);
-                end = c[j].A + c[j].Len;
-                regions++;
-            }
-            i += skip != 0 ? skip : 1;
-        }
-        if (regions == 0) return null;
-        side.Varint(regions);
-        side.Put(list.Span);
-        return b;
     }
     public static void Inverse(Span<byte> b, Rd r)
     {
@@ -142,7 +44,7 @@ internal static class Branch
             if (gap > n - end || len > n - end - gap) Env.Corrupt();
             Span<byte> code = b.Slice((int)(end + gap), (int)len);
             if ((v & 3) == X86) InverseX86(code);
-            else if ((v & 3) == ARM64) CodeArm64(code, true);
+            else if ((v & 3) == ARM64) InverseArm64(code);
             else Env.Corrupt();
             end += gap + len;
         }
@@ -230,7 +132,7 @@ internal static unsafe class Dedup
                         l -= l % ALIGN;
                         long min = zone < n && (src / zone != a / zone || !IsText(b + pos)) ? SHORT_MIN : NEAR_MIN;
                         /* pictures and sound lose their geometry if parts disappear */
-                        if (l >= min && (l >= 4 * SEG || h.N == 0 || !h.At(a, a + Math.Min(l, SEG), out _)))
+                        if (l >= min && (l >= 4 * SEG || h.N == 0 || !h.At(a, a + Math.Min(l, SEG), out Hint x) || x.Par >= PAR_CODE))
                         {
                             copies.Add((a, src, l));
                             if (l < DEDUP_MIN) layer = COPIES;

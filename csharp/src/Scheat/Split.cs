@@ -18,22 +18,6 @@ internal static class Split
     private const int CALLS = 0, JUMPS = 1, DATA = 2, STREAMS = 3;
     private const int CONTEXTS = 258 + 256;
 
-    /// <summary>Opcodes that are often followed by a ModRM byte and an address. 1: one-byte opcodes, 2: after 0x0f.</summary>
-    private static readonly byte[] Opcodes = MakeOpcodes();
-    private static byte[] MakeOpcodes()
-    {
-        byte[] op = new byte[256];
-        ReadOnlySpan<byte> one = [
-            0x03, 0x0b, 0x23, 0x2b, 0x33, 0x38, 0x39, 0x3a, 0x3b, 0x63, 0x80, 0x81, 0x83, 0x85, 0x88, 0x89, 0x8a, 0x8b, 0x8d, 0xc6, 0xc7, 0xf6, 0xff,
-        ];
-        ReadOnlySpan<byte> two = [
-            0x10, 0x11, 0x12, 0x16, 0x28, 0x29, 0x2e, 0x2f, 0x54, 0x57, 0x58, 0x59, 0x5c, 0x5e, 0x6e, 0x6f, 0x7f, 0xaf, 0xb1, 0xb6, 0xb7, 0xbe, 0xbf,
-            0xc1, 0xef,
-        ];
-        foreach (byte x in one) op[x] |= 1;
-        foreach (byte x in two) op[x] |= 2;
-        return op;
-    }
     /// <summary>May an address follow the byte x, which comes after q and p? Returns its stream (-1: no) and the context for
     /// the decision.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -46,7 +30,7 @@ internal static class Split
         ctx = 257;
         if (p == 0x0f && (x & 0xf0) == 0x80) return JUMPS;
         ctx = 258 + p;
-        return x64 && (x & 0xc7) == 5 && (Opcodes[p] & (q == 0x0f ? 3 : 1)) != 0 ? DATA : -1; /* RIP-relative */
+        return x64 && X86Code.HasAddress(q, p, x) ? DATA : -1;      /* RIP-relative */
     }
     /// <summary>0, -4: left to the linker.</summary>
     private static bool Plausible(uint r) => r != 0 && r != 0xfffffffcu && r + REACH < 2 * REACH;
@@ -116,6 +100,7 @@ internal static class Split
         Buf[] adr = [new(), new(), new()];
         Buf list = new();
         System.Collections.Generic.List<Edit> ed = [];
+        System.Collections.Generic.List<(long A, long End, uint Par)> found = [];
         o.Need((long)n + 3);
         byte[] t = o.B;
         int at = o.N, done = 0;
@@ -159,6 +144,7 @@ internal static class Split
             list.Varint((ulong)(first - (int)((done + BLOCK - 1L) / BLOCK)));
             list.Varint((ulong)(k - first) << 1 | (x64 ? 1ul : 0));
             ed.Add(new Edit(a, end - a, at - before));
+            found.Add((before, at, PAR_X86 + (x64 ? 1u : 0)));
             done = end;
         }
         long sum = 0;
@@ -174,6 +160,7 @@ internal static class Split
         c.Finish();
         side.Put(c.Out.Span);
         h.Remap(ed.ToArray());
+        h.AddCode(found);
         return true;
     }
 

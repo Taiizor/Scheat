@@ -296,7 +296,7 @@ internal sealed unsafe class Analysis(byte[] s, int n, Hints hints, bool mixing,
             if (Kind[i] != SEG_GEN || p[i] < 2 || p[i] > RECORD_MAX || hints.At((long)i * SEG, Math.Min((i + 1L) * SEG, n), out _)) continue;
             int same = 0, all = 0;
             for (int k = Math.Max(i - 4, 0); k <= i + 4 && k < p.Length; k++)
-                if (Kind[k] == SEG_GEN && p[k] != 0) { all++; if (p[k] == p[i]) same++; }
+                if (Kind[k] == SEG_GEN && p[k] != 0 && p[k] < PAR_CODE) { all++; if (p[k] == p[i]) same++; }
             if (same * 2 <= all) Par[i] = 1;
         }
     }

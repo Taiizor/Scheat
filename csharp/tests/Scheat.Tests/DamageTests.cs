@@ -10,7 +10,7 @@ public class DamageTests
     [Theory]
     [InlineData("office.zip"), InlineData("document.pdf"), InlineData("mixed.bin"), InlineData("photo_prog.jpg"), InlineData("chart.gif")]
     [InlineData("stereo24.wav"), InlineData("program.exe"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("photo.bmp")]
-    [InlineData("machine.bin"), InlineData("copies.gz")]
+    [InlineData("machine.bin"), InlineData("opcodes.bin"), InlineData("arm64.bin"), InlineData("copies.gz")]
     public void DamagedArchives(string name)
     {
         byte[] data = TestData.Sample(name);
@@ -51,7 +51,7 @@ public class DamageTests
 
     /// <summary>The checksums hide most damage from the decoders. Repairing the one of the header lets them see it.</summary>
     [Theory]
-    [InlineData("office.zip"), InlineData("photo_prog.jpg"), InlineData("photo.jpg"), InlineData("chart.gif"), InlineData("stereo24.wav"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("image16.raw"), InlineData("machine.bin")]
+    [InlineData("office.zip"), InlineData("photo_prog.jpg"), InlineData("photo.jpg"), InlineData("chart.gif"), InlineData("stereo24.wav"), InlineData("mail.eml"), InlineData("photo_rgba.png"), InlineData("image16.raw"), InlineData("machine.bin"), InlineData("opcodes.bin"), InlineData("arm64.bin")]
     public void DamagedHeadersWithValidChecksums(string name)
     {
         byte[] data = TestData.Sample(name);
@@ -86,10 +86,10 @@ public class DamageTests
             byte[] g = new byte[400];
             for (int i = 0; i < g.Length; i++) g[i] = (byte)rng.Next();
             "SCHT\x17"u8.CopyTo(g);
-            g[5] = (byte)(rng.Next() & 7);
+            g[5] = (byte)(rng.Next() & 15);
             if (validHeader)
             { /* content below 16 KB, body as long as the data, 1 GB of memory */
-                g[5] &= 5;
+                g[5] &= 13;
                 g[6] |= 128; g[7] &= 127;
                 int body = g.Length - 14;
                 g[8] = (byte)(body & 127 | 128); g[9] = (byte)(body >> 7);

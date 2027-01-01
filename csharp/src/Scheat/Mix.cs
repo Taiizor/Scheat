@@ -12,7 +12,8 @@ using static Scheat.Tables;
 namespace Scheat;
 
 /// <summary>Context mixing model for text, code, tables, executables and pixels. Parameter of a segment: 0 text,
-/// 1 binary, 2..16383 records of that many bytes, or Pix.PAR(row, class) for 8-bit pixels.</summary>
+/// 1 binary, 2..16383 records of that many bytes, Pix.PAR(row, class) for 8-bit pixels, or PAR_X86 and PAR_ARM64 for
+/// machine code without its addresses.</summary>
 internal sealed unsafe class Mix
 {
     private const int MIX_CTX = 14, MIX_IN = 32, MATCH_MIN = 6, APM_BINS = 25;
@@ -310,6 +311,7 @@ internal sealed unsafe class Mix
         public int* In;                 /* [MIX_IN]: scratch */
         public int Mode, Na, Nord;      /* kind of data, active contexts, plain orders among them (they come first) */
         public uint Col, C1, O3, Expect;
+        public uint Near;               /* selects the row of the first probability map */
         public int Ml, Mq, Lr;
         public double Pd;               /* pixels: prediction, */
         public int Pd32, Slope;         /* its fixed point form and certainty */
@@ -320,8 +322,10 @@ internal sealed unsafe class Mix
     private void Run<TSet>(Rc c, byte* s, long a, long end, uint par) where TSet : struct, ISet
     {
         uint row = par & 16383;
-        long bpp = Pix.BPP[(int)(par >> 14)];
-        int mode = bpp != 0 ? 3 : par < 2 ? (int)par : 2;
+        long bpp = par < PAR_CODE ? Pix.BPP[(int)(par >> 14)] : 0;
+        int mode = par >= PAR_CODE ? 4 : bpp != 0 ? 3 : par < 2 ? (int)par : 2; /* text, binary, records, pixels, code */
+        X86Code? x86 = mode == 4 && (par & 4) == 0 ? new() : null;
+        Arm64Code? arm = mode == 4 && (par & 4) != 0 ? new() : null;
         uint** ptr = stackalloc uint*[3 * MIX_CTX];
         uint* h = stackalloc uint[MIX_CTX];
         long* off = stackalloc long[24];
@@ -334,7 +338,7 @@ internal sealed unsafe class Mix
         x.In = (int*)(((nuint)inp + 63) & ~(nuint)63);
         x.Mode = mode;
         x.Na = TSet.FULL == 2 ? 14 : TSet.FULL == 0 ? 6 : mode != 0 ? 10 : 9;
-        x.Nord = TSet.FULL != 0 ? (mode != 0 || TSet.FULL == 2 ? 6 : 5) : mode == 0 ? 4 : mode == 1 ? 4 : mode == 2 ? 2 : 6;
+        x.Nord = TSet.FULL != 0 ? (mode != 0 || TSet.FULL == 2 ? 6 : 5) : mode == 2 ? 2 : mode == 3 ? 6 : 4;
         for (int i = 0; i < _tab.Length; i++) x.Tab[i] = (uint*)_tab[i].P;
         new Span<int>(x.In, MIX_IN).Clear();
         int noff = bpp != 0 ? Pix.Offsets(off, row, bpp) : 0, na = x.Na;
@@ -352,9 +356,12 @@ internal sealed unsafe class Mix
             /* ---- contexts for this byte ---- */
             uint c1 = (uint)c8 & 255, mh = (uint)((c8 & 0xffffffffffff) * 0x9E3779B97F4A7C15 >> _mmShift);
             Prefetch(mm + mh);
+            x.Near = c1;
             if (mode == 0) TextContexts<TSet>(h, c8, s, pos, word, prev, prev2, line, line2);
             else if (mode == 1) BinaryContexts<TSet>(h, c8, pos);
             else if (mode == 2) x.Col = RecordContexts<TSet>(h, c8, s, pos, row);
+            else if (arm != null) x.Col = arm.Contexts(h, TSet.FULL, (uint)c8, (int)((uint)pos - par) & 3, out x.Near);
+            else if (x86 != null) x.Near = x.Col = x86.Contexts(h, TSet.FULL, c8);
             else PixelContexts<TSet>(ref x, s, pos, lim, row, bpp, off, noff);
             for (int i = 0; i < na; i++) PrefetchBucket(x.Tab[i], h[i], mask);
 
@@ -390,6 +397,7 @@ internal sealed unsafe class Mix
                 ierr[pos & (Pix.ERR - 1)] = (ushort)(d < 0 ? -d : d);
                 Rls.Update(ir + (int)(pos % bpp), ch - x.Pd);
             }
+            else x86?.Next((uint)c8 >> 8 & 255, c1, ch, (par & 1) != 0);
             c8 = c8 << 8 | ch;
             if (ch >= 'A' && ch <= 'Z') ch += 32;
             if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch >= 128) word = (word + ch + 1) * 0x2C9277B5u;
@@ -406,7 +414,7 @@ internal sealed unsafe class Mix
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Order(ulong c8, int n) => (uint)(((n == 8 ? c8 : c8 & ((1ul << (8 * n)) - 1)) + 1) * 0x9E3779B97F4A7C15 >> 32) + (uint)n;
+    internal static uint Order(ulong c8, int n) => (uint)(((n == 8 ? c8 : c8 & ((1ul << (8 * n)) - 1)) + 1) * 0x9E3779B97F4A7C15 >> 32) + (uint)n;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void TextContexts<TSet>(uint* h, ulong c8, byte* s, long pos, uint word, uint prev, uint prev2, long line, long line2) where TSet : struct, ISet
@@ -539,11 +547,12 @@ internal sealed unsafe class Mix
         ushort** ip = x.Ip;
         int* inp = x.In;
         int mode = x.Mode, na = x.Na, nord = x.Nord, lr = x.Lr;
+        int set = Math.Min(mode, 3);                                /* code borrows the weights for pixels */
         uint mask = _tabMask, expect = x.Expect;
-        ushort* ind = (ushort*)(m + IND) + mode * (MIX_CTX + 1) * 256 * 4;
+        ushort* ind = (ushort*)(m + IND) + set * (MIX_CTX + 1) * 256 * 4;
         int* wbs = null;
-        if (TSet.FULL != 0) wbs = mode == 3 ? (int*)(m + W_PIX) + x.Col * 8 * MIX_IN : mode == 2 ? (int*)(m + W_COL) + (x.Col & 255) * 8 * MIX_IN : (int*)(m + W_C1) + x.C1 * 8 * MIX_IN;
-        int* rows1 = (int*)(m + APM1) + ((mode == 3 ? x.Col : x.C1) << 8) * APM_BINS;
+        if (TSet.FULL != 0) wbs = mode >= 3 ? (int*)(m + W_PIX) + x.Col * 8 * MIX_IN : mode == 2 ? (int*)(m + W_COL) + (x.Col & 255) * 8 * MIX_IN : (int*)(m + W_C1) + x.C1 * 8 * MIX_IN;
+        int* rows1 = (int*)(m + APM1) + ((mode == 3 ? x.Col : x.Near) << 8) * APM_BINS;
         ushort* mmp = (ushort*)(m + MM_P) + x.Ml;
         uint c0 = 1;
 
@@ -603,8 +612,8 @@ internal sealed unsafe class Mix
             inp[TSet.LANE_O0 + 3] = 77;
 
             /* 2. a small gated network combines them */
-            int* wa = (int*)(m + W_C0) + ((uint)mode << 8 | c0) * MIX_IN, wc = (int*)(m + W_STATE) + (mode * 256 + seen * 32 + ms * 8 + b) * MIX_IN;
-            int* w2 = (int*)(m + W_FINAL) + (((uint)mode * 4 + (uint)ms) * 256 + c0) * 4, wb = null;
+            int* wa = (int*)(m + W_C0) + ((uint)set << 8 | c0) * MIX_IN, wc = (int*)(m + W_STATE) + (set * 256 + seen * 32 + ms * 8 + b) * MIX_IN;
+            int* w2 = (int*)(m + W_FINAL) + (((uint)set * 4 + (uint)ms) * 256 + c0) * 4, wb = null;
             int da = Dot<TSet>(wa, inp), dc = Dot<TSet>(wc, inp), db = 0;
             long st64 = (long)da * w2[0] + (long)dc * w2[2];
             if (TSet.FULL != 0)

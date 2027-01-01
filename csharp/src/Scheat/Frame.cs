@@ -22,13 +22,14 @@ internal static unsafe class Frame
     public const int F_ARCHIVE = 1;
     private const int F_STORED = 2;
     private const int F_LAYERS = 4;         /* has layers that versions before 1.2 do not know */
+    private const int F_CODE = 8;           /* has layer 6 or segments of machine code: since 1.3 */
     private const uint FORMAT_VERSION = 1;
     private const long T_MAX = 1L << 31;    /* transformed data of one frame */
     private const long SIG_GROUP = 1 << 20;
     private const int MAX_GROUPS = 256, MAX_LAYERS = 8, TAB_BITS_MAX = 22;
     private const long MEMORY_MAX = 65536;  /* MiB; far more than any valid frame needs */
     private const int CODEC_LZ = 0, CODEC_LITE = 1, CODEC_FULL = 2, CODEC_MAX = 3;
-    private const int LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = Dedup.LONG, LAYER_SPLIT = 4, LAYER_COPIES = Dedup.COPIES;
+    private const int LAYER_RECOMPRESS = 1, LAYER_BRANCH = 2, LAYER_DEDUP = Dedup.LONG, LAYER_SPLIT = 4, LAYER_COPIES = Dedup.COPIES, LAYER_ARM64 = 6;
 
     private readonly record struct Level(int Codec, int Effort, int TabBits, bool Recompress, bool Signals, bool Dedup, long Group, int MaxGroups, int Frame);
     private static readonly Level[] LEVELS = [
@@ -224,7 +225,7 @@ internal static unsafe class Frame
         if (p + 2 > n) return ScheatErrorCode.Truncated;
         ulong x = Xxh64(b[..p]);
         if (b[p] != (x & 255) || b[p + 1] != (x >> 8 & 255)) return ScheatErrorCode.Corrupt;
-        if ((h.Flags & ~(F_ARCHIVE | F_STORED | F_LAYERS)) != 0) return ScheatErrorCode.Version; /* features we do not know */
+        if ((h.Flags & ~(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE)) != 0) return ScheatErrorCode.Version; /* features we do not know */
         if (h.Level > 9 || v[0] > FRAME_MAX || v[2] > MEMORY_MAX) return ScheatErrorCode.Corrupt;
         h.Content = v[0];
         h.Body = v[1];
@@ -281,8 +282,7 @@ internal static unsafe class Frame
         Span<Layer> layer = new Layer[MAX_LAYERS];
         int nl = 0, cn = n;
         Hints hints = new();
-        byte[] cur = src;                           /* never written unless `owned` */
-        bool owned = false;
+        byte[] cur = src;                           /* never written */
         long scratch = 0;
         Part[] fresh = [new(0, n)];
         long cap = Math.Min(T_MAX, (long)n * 64 + (64 << 20) + SEG); /* the decoder refuses anything larger */
@@ -295,14 +295,17 @@ internal static unsafe class Frame
                 layer[nl++] = new Layer(LAYER_RECOMPRESS, cn, side.B, 0, side.N);
                 cur = t.B;
                 cn = t.N;
-                owned = true;
             }
         }
         if (L.Signals) { Media.Scan(cur.AsSpan(0, cn), hints); hints.Sort(); }
         {
-            Buf side = new();
-            byte[]? t = Branch.Forward(cur, cn, owned, side);
-            if (t != null) { layer[nl++] = new Layer(LAYER_BRANCH, cn, side.B, 0, side.N); cur = t; }
+            Buf t = new(), side = new();
+            if (Arm64.Forward(e, cur, cn, t, side, hints))
+            {
+                layer[nl++] = new Layer(LAYER_ARM64, cn, side.B, 0, side.N);
+                cur = t.B;
+                cn = t.N;
+            }
         }
         {
             Buf t = new(), side = new();
@@ -375,7 +378,8 @@ internal static unsafe class Frame
         for (int i = 0; i < nl; i++) total += layer[i].Sn;
         for (int i = 0; i < p.Njob; i++) total += p.Job[i].Out.N;
         if (total >= (long)n + 8) { StoreFrame(content, level, flags, o); return; }
-        for (int i = 0; i < nl; i++) if (layer[i].Id >= LAYER_SPLIT) flags |= F_LAYERS;
+        for (int i = 0; i < nl; i++) if (layer[i].Id >= LAYER_SPLIT) flags |= layer[i].Id == LAYER_ARM64 ? F_CODE : F_LAYERS;
+        for (int i = 0; i < p.Nseg; i++) if (p.Kind[i] == SEG_GEN && p.Par[i] >= PAR_CODE) flags |= F_CODE;
         o.Need(total + HEADER_MAX);
         PutHeader(o, level, flags, n, total, (PlanMemory(p, n, layer[..nl], scratch) + (1 << 20) - 1) >> 20);
         o.Put(b.Span);
@@ -420,7 +424,8 @@ internal static unsafe class Frame
         {
             uint id = r.U8();
             ulong org = r.Varint(), sn = r.Varint();
-            if (id < LAYER_RECOMPRESS || id > ((h.Flags & F_LAYERS) != 0 ? LAYER_COPIES : LAYER_DEDUP)) Env.Corrupt();
+            int need = id == LAYER_ARM64 ? F_CODE : id > LAYER_DEDUP ? F_LAYERS : 0;
+            if (id < LAYER_RECOMPRESS || id > LAYER_ARM64 || (h.Flags & need) != need) Env.Corrupt();
             if (org > cap || sn > (ulong)n || (i == 0 && org != (ulong)content)) Env.Corrupt();
             layer[i] = new Layer((int)id, (long)org, b, 0, (int)sn);
         }
@@ -439,7 +444,8 @@ internal static unsafe class Frame
             {
                 par = r.Varint();
                 if (par >> 32 != 0) Env.Corrupt();
-                if (kind == SEG_GEN ? par > 65535 || (par >> 14 != 0 && (par & 16383) < 32) : !Sig.ParOk(kind, (uint)par)) Env.Corrupt();
+                if (kind == SEG_GEN && par >= PAR_CODE) { if ((h.Flags & F_CODE) == 0 || par - PAR_CODE is not (< 2 or (>= 4 and < 8))) Env.Corrupt(); }
+                else if (kind == SEG_GEN ? par >> 14 != 0 && (par & 16383) < 32 : !Sig.ParOk(kind, (uint)par)) Env.Corrupt();
             }
             for (ulong k = 0; k < cnt; k++, i++)
             {
@@ -500,6 +506,7 @@ internal static unsafe class Frame
             ArraySegment<byte> o = i != 0 ? Alloc(l.Org) : dst;
             if (l.Id is LAYER_DEDUP or LAYER_COPIES) Dedup.Inverse(l.Id, t, b, l.At, l.Sn, o);
             else if (l.Id == LAYER_SPLIT) Split.Inverse(t, b, l.At, l.Sn, o);
+            else if (l.Id == LAYER_ARM64) Arm64.Inverse(t, b, l.At, l.Sn, o);
             else Recompress.Inverse(e, t, b, l.At, l.Sn, o, scratch);
             t = o;
         }

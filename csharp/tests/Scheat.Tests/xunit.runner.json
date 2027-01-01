@@ -1,4 +1,5 @@
 {
   "$schema": "https://xunit.net/schema/current/xunit.runner.schema.json",
-  "maxParallelThreads": "0.5x"
+  "maxParallelThreads": "0.5x",
+  "shutdownForegroundThreadWaitSeconds": 60
 }

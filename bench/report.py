@@ -32,7 +32,8 @@ def write(r, programs, path):
     # ---------------- everyday files
     n = sum(files[f] for f in every)
     w(f"## Everyday files\n\n{len(every)} public files, {mb(n)} MB, listed in [`bench/corpus.txt`](../bench/corpus.txt). "
-      "**None of them was used while Scheat was developed or tuned.** The selection is our own, though: it contains many of the "
+      "**Scheat was not tuned for any of them.** One of them, `jq-macos-arm64`, showed before version 1.2 that Scheat took ARM code for x86 code and tables for sound. "
+      "It served to find the cause; the rules that fix it were derived from other files. The selection is our own, though: it contains many of the "
       "file types that Scheat was made for. Every file is compressed on its own. The table shows the compressed size in percent of the original (smaller is better).\n")
     cols = ["zstd -19", "brotli -11", "xz -9e", "7z PPMd ultra", "rar -m5", "zpaq -m5", "scheat -5", "scheat -7", "scheat -9"]
     rows = []
@@ -102,6 +103,11 @@ def write(r, programs, path):
     all_n = len(silesia + every)
     for ours, l in lost.items():
         w(f"- **{ours}** gives the smallest file for {all_n - len(l)} of {all_n} files" + (" (zpaq, which is as slow as level 9, not counted)." if ours == "scheat -5" else "."))
+    def smaller(ours):
+        return [f"{name} ({p}, {100 - 100 * b / a['results'][ours]['size']:.1f} %)" for name, a in apps.items()
+                for b, p in [min((x["size"], p) for p, x in a["results"].items() if not p.startswith(("scheat", "zpaq")))] if b < a["results"][ours]["size"]]
+    if apps and smaller("scheat -5"):
+        w(f"- Of the applications, another program (zpaq not counted) compresses these better than level 5: {'; '.join(smaller('scheat -5'))}.")
     rows = []
     for f, (b, p) in sorted(lost["scheat -9"], key=lambda x: sizes["scheat -9"][x[0]] / x[1][0], reverse=True):
         rows.append(["/".join(f.split("/")[1:]), f"{files[f]:,}", f"{sizes['scheat -9'][f]:,}", f"{b:,}", p, f"+{100 * sizes['scheat -9'][f] / b - 100:.1f} %"])
@@ -143,7 +149,7 @@ def write(r, programs, path):
         rows.append((title.split(" (Linux")[0], 100 * min(total(p, fs) for p in RIVALS) / size, 100 * total("scheat -9", fs) / size))
     images = path.parent / "images"
     images.mkdir(exist_ok=True)
-    chart.draw(rows, images, "Compressed size in percent of the original", f"{len(every)} public files not used during development; smaller is better",
+    chart.draw(rows, images, "Compressed size in percent of the original", f"{len(every)} public files that Scheat was not tuned for; smaller is better",
                ("scheat -9", f"best of {len(RIVALS)} other programs, chosen per category"))
     path.write_text("\n".join(out) + "\n")
     print("wrote", path)
@@ -153,23 +159,25 @@ def write(r, programs, path):
 TEXT = {
     "en": {
         "alt": "Chart: compressed size of everyday files, scheat -9 next to the best other program",
-        "summary": "On {n} public files ({mb} MB) that were never used during development, `scheat -9` needs **{d9} space** than the best of "
+        "summary": "On {n} public files ({mb} MB) that Scheat was not tuned for, `scheat -9` needs **{d9} space** than the best of "
                    "{rivals} other programs ({best}). The default level 5, which unpacks about {faster} times as fast as either, needs {d5} than the best of the rest "
-                   "({rest}). [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)",
+                   "({rest}).{apps} [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)",
+        "apps": " For {n} whole applications ({mb} MB), level 5 needs {d5} space than the best of two 7-Zip settings, and level 7 {d7}.",
         "less": "{:.0f} % less", "more": "{:.0f} % more",
         "head": ["Level", "Good for", "Size", "Compress", "Decompress", "Memory"],
         "use": ["storing, with checksum and directory", "the fastest; never looks inside files", "fast, looks inside files", "daily backups", "a bit smaller",
-                "**default**: smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget", "archives", "long-term archives", "the smallest result, patience required"],
+                "**default**: usually smaller than xz and 7-Zip, unpacks quickly", "archives on a smaller time budget", "archives", "long-term archives", "the smallest result, patience required"],
         "note": "Size in percent of the original, MB/s with one thread, for {files} ({mb} MB) on a virtual server; for comparison, `xz -9e`: {xz}. Levels 1-5 include "
                 "decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads."},
     "tr": {
         "alt": "Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi",
-        "summary": "Geliştirme sırasında hiç kullanılmamış {n} açık dosyada ({mb} MB) `scheat -9`, diğer {rivals} programın en iyisinden ({best}) **{d9} yer** kaplıyor. "
-                   "İkisinden de yaklaşık {faster} kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden ({rest}) {d5} yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)",
+        "summary": "Scheat'in ayarlanmasında kullanılmamış {n} açık dosyada ({mb} MB) `scheat -9`, diğer {rivals} programın en iyisinden ({best}) **{d9} yer** kaplıyor. "
+                   "İkisinden de yaklaşık {faster} kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden ({rest}) {d5} yer kaplıyor.{apps} [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)",
+        "apps": " Bütün hâlindeki {n} uygulamada ({mb} MB) 5. düzey, iki 7-Zip ayarının en iyisinden {d5}, 7. düzey ise {d7} yer kaplıyor.",
         "less": "%{:.0f} daha az", "more": "%{:.0f} daha çok",
         "head": ["Düzey", "Ne için?", "Boyut", "Sıkıştırma", "Açma", "Bellek"],
         "use": ["yalnız saklama; sağlama değeri ve klasör desteğiyle", "en hızlısı; dosyaların içine bakmaz", "hızlı, dosyaların içine bakar", "günlük yedekler", "biraz daha küçük",
-                "**varsayılan**: xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
+                "**varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır", "süresi kısıtlı arşivler", "arşivler", "uzun süreli arşivler", "en küçük sonuç, sabır ister"],
         "note": "Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; {files} dosyalarında ({mb} MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: {xz}. "
                 "1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır."}}
 
@@ -182,11 +190,17 @@ def readme(r, path, lang):
     def versus(p, q):
         d = 100 - 100 * total(p) / total(q)
         return t["less" if d >= 0 else "more"].format(abs(d))
+    apps = r.get("apps", {})
+    whole = lambda p: sum(a["results"][p]["size"] for a in apps.values())
+    def than_7z(p):
+        d = 100 - 100 * whole(p) / min(whole(q) for q in next(iter(apps.values()))["results"] if q.startswith("7z"))
+        return t["less" if d >= 0 else "more"].format(abs(d))
+    app_text = t["apps"].format(n=len(apps), mb=f"{sum(a['bytes'] for a in apps.values()) / 1e6:.0f}", d5=than_7z("scheat -5"), d7=than_7z("scheat -7")) if apps else ""
     faster = round(speed["scheat -5"]["decompress"] / max(speed[p]["decompress"] for p in ("scheat -9", best)) / 10) * 10 if speed else 0
     summary = ('<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everyday-dark.svg">\n'
                f'  <img src="docs/images/everyday-light.svg" alt="{t["alt"]}">\n</picture>\n\n'
                + t["summary"].format(n=len(every), mb=f"{sum(files[f] for f in every) / 1e6:.0f}", d9=versus("scheat -9", best), d5=versus("scheat -5", rest), rest=f"`{rest}`", faster=faster,
-                                     rivals=len(RIVALS), best=f"`{best}`"))
+                                     rivals=len(RIVALS), best=f"`{best}`", apps=app_text))
     parts = {"summary": summary}
     if all(p in speed for p in OURS):
         def cells(p):

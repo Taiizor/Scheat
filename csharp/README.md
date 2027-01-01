@@ -50,7 +50,7 @@ never changes the output; `Recompress = false` to leave compressed data inside f
 Scheat trades time for size, and this holds for every implementation. Measured with one thread on a cloud server
 (Xeon at 2.1 GHz, .NET 10) with files of 0.5 to 5 MB: level 5 compresses about 1 MB per second and decompresses
 much faster; level 7 handles 0.3 to 0.7 MB per second in both directions. PDF and Office files take longer,
-because their unpacked content is several times larger. All this is 1.2 to 1.4 times the processor time of the C
+because their unpacked content is several times larger. All this is 1.1 to 1.4 times the processor time of the C
 implementation. A freshly started process needs another 0.1 to 0.2 seconds until its code is compiled, which
 dominates with small files and at the fast levels. If you need hundreds of megabytes per second, use zstd or LZ4.
 

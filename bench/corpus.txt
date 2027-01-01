@@ -1,6 +1,7 @@
 # The "everyday files" corpus: category, name, URL.
-# Public files, pinned to exact versions. None of them was used while Scheat was
-# developed or tuned: they were picked once, at random where possible, for this benchmark.
+# Public files, pinned to exact versions, picked once, at random where possible, for this
+# benchmark. Scheat was not tuned for any of them. jq-macos-arm64 showed a defect before 1.2;
+# the rules that fix it were derived from other files.
 # {poi} etc. are abbreviations defined in bench.py.
 pdf issue7821.pdf {pdfjs}/issue7821.pdf
 pdf issue5070.pdf {pdfjs}/issue5070.pdf

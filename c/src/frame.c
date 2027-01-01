@@ -2,6 +2,7 @@
  * The format is described in docs/FORMAT.md.
  * Copyright (c) 2026 Taiizor. MIT License. */
 #include "analyse.h"
+#include "bwt.h"
 #include "layers.h"
 #include "lz.h"
 #include "mix.h"
@@ -12,6 +13,7 @@
 #define F_STORED 2u
 #define F_LAYERS 4u                             /* has layers that versions before 1.2 do not know */
 #define F_CODE 8u                               /* has layer 6 or segments of machine code: since 1.3 */
+#define F_TEXT 16u                              /* has sorted text, or a model that skips: since 1.5 */
 #if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
 #define T_MAX ((u64)1 << 21)                    /* small inputs that expand a lot are only slow, not interesting */
 #define GROUP(L) ((L)->group > (512u * SEG) ? (L)->group >> 8 : 2 * SEG) /* several groups in small inputs, too; never less than a segment */
@@ -24,28 +26,30 @@
 #define MAX_LAYERS 8
 #define TAB_BITS_MAX 22
 #define MEMORY_MAX 65536u                       /* MiB; far more than any valid frame needs */
-enum { CODEC_LZ, CODEC_LITE, CODEC_FULL, CODEC_MAX };
+enum { CODEC_LZ, CODEC_LITE, CODEC_FULL, CODEC_MAX, CODEC_SKIP };     /* the last one is added to the three before it */
 
 static u64 min_u64(u64 a, u64 b) { return a < b ? a : b; }
 static u64 max_u64(u64 a, u64 b) { return a > b ? a : b; }
 
-typedef struct { u8 codec, effort, tab_bits, recompress, signals, dedup; u32 group, max_groups; size_t frame; } Level;
+typedef struct { u8 codec, effort, tab_bits, recompress, signals, dedup, text; u32 group, max_groups; size_t frame; } Level;
 static const Level LEVELS[10] = {
-    /*      codec      eff tab rec sig ded  group     groups frame */
-    { CODEC_LZ,        0,  0,  0,  0,  0,  0,         1,   (size_t)64 << 20 },
-    { CODEC_LZ,        1,  0,  0,  0,  1,  4u << 20,  64,  (size_t)64 << 20 },
-    { CODEC_LZ,        2,  0,  1,  0,  1,  4u << 20,  64,  (size_t)64 << 20 },
-    { CODEC_LZ,        3,  0,  1,  1,  1,  8u << 20,  64,  (size_t)64 << 20 },
-    { CODEC_LZ,        4,  0,  1,  1,  1,  8u << 20,  64,  (size_t)64 << 20 },
-    { CODEC_LZ,        5,  0,  1,  1,  1,  16u << 20, 64,  (size_t)256 << 20 },
-    { CODEC_LITE,      0,  18, 1,  1,  1,  1u << 19,  32,  (size_t)256 << 20 },
-    { CODEC_FULL,      0,  18, 1,  1,  1,  1u << 19,  32,  (size_t)256 << 20 },
-    { CODEC_FULL,      0,  19, 1,  1,  1,  4u << 20,  8,   (size_t)256 << 20 },
-    { CODEC_MAX,       0,  20, 1,  1,  1,  1u << 30,  1,   (size_t)512 << 20 },
+    /*      codec                   eff tab rec sig ded txt  group     groups frame */
+    { CODEC_LZ,                0,  0,  0,  0,  0,  0,  0,         1,   (size_t)64 << 20 },
+    { CODEC_LZ,                1,  0,  0,  0,  1,  0,  4u << 20,  64,  (size_t)64 << 20 },
+    { CODEC_LZ,                2,  0,  1,  0,  1,  0,  4u << 20,  64,  (size_t)64 << 20 },
+    { CODEC_LZ,                3,  0,  1,  1,  1,  0,  8u << 20,  64,  (size_t)64 << 20 },
+    { CODEC_LZ,                4,  0,  1,  1,  1,  0,  8u << 20,  64,  (size_t)64 << 20 },
+    { CODEC_LZ,                5,  0,  1,  1,  1,  0,  16u << 20, 64,  (size_t)256 << 20 },
+    { CODEC_SKIP | CODEC_LITE, 0,  18, 1,  1,  1,  1,  1u << 19,  32,  (size_t)256 << 20 },
+    { CODEC_SKIP | CODEC_FULL, 0,  18, 1,  1,  1,  0,  1u << 19,  32,  (size_t)256 << 20 },
+    { CODEC_SKIP | CODEC_FULL, 0,  19, 1,  1,  1,  0,  4u << 20,  8,   (size_t)256 << 20 },
+    { CODEC_SKIP | CODEC_MAX,  0,  20, 1,  1,  1,  0,  1u << 30,  1,   (size_t)512 << 20 },
 };
 
 /* ---------- segment lists and groups ---------- */
-typedef struct { int kind; const u32 *seg; size_t cnt, bytes; Rc c; const u8 *in; size_t in_n; int err; } Job;
+/* block, at: for sorted text, whose jobs are the sections of blocks, beginning at a certain segment */
+typedef struct { int kind; const u32 *seg; size_t cnt, bytes, block, at; Rc c; const u8 *in; size_t in_n; int err; } Job;
+typedef struct { const u32 *seg; size_t cnt, n; u8 *sorted; u32 row[BWT_ROWS]; } Text;
 typedef struct {
     u8 *t;
     size_t n, nseg;
@@ -59,6 +63,8 @@ typedef struct {
     int njob, base;
     size_t model_bytes;
     Mix *model;                                 /* after the warm-up, cloned by every group */
+    Text *text;                                 /* groups of SEG_TEXT: the blocks */
+    int err;
 } Plan;
 
 static size_t seg_len(const Plan *p, size_t i) { return min_sz(SEG, p->n - i * SEG); }
@@ -79,13 +85,29 @@ static void add_job(Plan *p, int kind, size_t i0, size_t i1) {
     j->cnt = i1 - i0;
     for (size_t i = i0; i < i1; i++) j->bytes += seg_len(p, p->list[kind][i]);
 }
-/* Order: warm-up, signals, general groups. Everything but the general groups can start at once. */
+/* Order: warm-up, sorted text, signals, general groups. Everything but the general groups can start at once. */
 static int make_jobs(Env *e, Plan *p) {
-    size_t total = 1;
-    for (int k = 0; k < SEG_RAW; k++) total += p->groups[k];
+    size_t total = 1 + p->cnt[SEG_TEXT] / BWT_SECTION;
+    for (int k = 0; k < SEG_KINDS; k++) total += p->groups[k];
     p->job = sch_alloc(e, total * sizeof *p->job);
     int first = 0;
     if (p->warm) add_job(p, SEG_GEN, 0, p->warm);
+    const size_t blocks = p->groups[SEG_TEXT], segments = p->cnt[SEG_TEXT];
+    p->text = sch_alloc(e, (blocks + 1) * sizeof *p->text);
+    for (size_t b = 0; b < blocks; b++) {
+        Text *x = &p->text[b];
+        const size_t i0 = segments * b / blocks;
+        x->seg = p->list[SEG_TEXT] + i0;
+        x->cnt = segments * (b + 1) / blocks - i0;
+        const size_t sections = (x->cnt + BWT_SECTION - 1) / BWT_SECTION;
+        for (size_t i = 0; i < sections; i++) {
+            Job *j = &p->job[p->njob];
+            j->block = b;
+            j->at = x->cnt * i / sections;
+            add_job(p, SEG_TEXT, i0 + j->at, i0 + x->cnt * (i + 1) / sections);
+            x->n += j->bytes;
+        }
+    }
     for (int k = SEG_RAW - 1; k >= SEG_GEN; k--) {
         const size_t w = k == SEG_GEN ? p->warm : 0, m = p->cnt[k] - w, G = p->groups[k];
         if (k == SEG_GEN) first = p->njob;
@@ -103,7 +125,7 @@ static void scatter(const Plan *p, const u32 *seg, size_t cnt, const u8 *from) {
 }
 /* parameter of the segment that continues the same recording */
 static u32 next_par(int kind, u32 par) {
-    if (kind == SEG_PIX8 || kind == SEG_GEN) return par;
+    if (kind != SEG_MONO && kind != SEG_STEREO) return par;
     const u32 frame = (par & SIG_24 ? 3u : 2u) * (kind == SEG_STEREO ? 2 : 1);
     return (par & (SIG_PHASE(1) - 1)) | SIG_PHASE(((par >> 15) + frame * SEG - SEG) % frame);
 }
@@ -122,12 +144,17 @@ static void run_job(void *ctx, int n) {
     const size_t pre = fork ? (size_t)p->warm * SEG : 0;
     u8 *s = sch_alloc_raw(e, pre + j->bytes + 8);
     if (fork) gather(p, p->list[SEG_GEN], p->warm, s);
-    if (!p->dec) gather(p, j->seg, j->cnt, s + pre);
+    if (!p->dec && j->kind == SEG_TEXT) memcpy(s, p->text[j->block].sorted + j->at * SEG, j->bytes);
+    else if (!p->dec) gather(p, j->seg, j->cnt, s + pre);
     if (j->kind == SEG_GEN && p->codec == CODEC_LZ) {
         if (p->dec) lz_decode(e, c, s, j->bytes);
         else lz_encode(e, c, s, j->bytes, p->effort);
+    } else if (j->kind == SEG_TEXT) {
+        u32 *row = p->text[j->block].row;
+        for (int i = 0; i < BWT_ROWS && !j->at; i++) row[i] = rc_bits(c, 32, row[i]);
+        bwt_code(e, c, s, j->bytes);
     } else if (j->kind == SEG_GEN) {
-        Mix *m = fork ? mix_clone(e, p->model) : mix_new(e, p->model_bytes, p->codec - CODEC_LITE, p->tab_bits);
+        Mix *m = fork ? mix_clone(e, p->model) : mix_new(e, p->model_bytes, (p->codec & 3) - CODEC_LITE, p->tab_bits, p->codec >> 2);
         for (size_t i = 0, k; i < j->cnt; i = k) { /* merge equal neighbours: pixel rows go on */
             k = i + 1;
             while (k < j->cnt && continues(p, j->seg[k - 1], j->seg[k])) k++;
@@ -148,11 +175,33 @@ static void run_job(void *ctx, int n) {
     if (!p->dec) sch_detach(e, c->out.b);
     sch_env_free(e);
 }
+static void sort_block(void *ctx, int b) {
+    Plan *p = ctx;
+    Text *x = &p->text[b];
+    Env env, *e = &env;
+    sch_env_init(e);
+    if (setjmp(e->jb)) { p->err = e->err; sch_env_free(e); return; }
+    u8 *s = sch_alloc_raw(e, x->n + SEG);
+    gather(p, x->seg, x->cnt, s);
+    bwt_sort(e, s, x->n, x->sorted, x->row);
+    sch_env_free(e);
+}
 static void run_jobs(Env *e, Plan *p, int threads, int first) {
+    const int blocks = (int)p->groups[SEG_TEXT];
+    if (!p->dec && blocks) {
+        for (int b = 0; b < blocks; b++) p->text[b].sorted = sch_alloc_raw(e, p->text[b].n);
+        sch_parallel(threads, blocks, sort_block, p);
+        if (p->err) sch_fail(e, p->err);
+    }
     p->base = 0;
     sch_parallel(threads, first, run_job, p);
     int err = 0;
     for (int i = 0; i < first; i++) if (p->job[i].err) err = p->job[i].err;
+    for (int b = 0; b < blocks && !err; b++) {
+        const Text *x = &p->text[b];
+        if (p->dec) bwt_restore(e, threads, p->t, x->seg, x->n, x->row);
+        else sch_free(e, x->sorted);
+    }
     if (!err) {
         p->base = first;
         sch_parallel(threads, p->njob - first, run_job, p);
@@ -207,7 +256,7 @@ static int get_header(const u8 *b, size_t n, Header *h) {
     if (p + 2 > n) return SCHEAT_ERROR_TRUNCATED;
     const u64 x = sch_xxh64(b, p, 0);
     if (!CHECKSUM_OK(b[p] == (x & 255) && b[p + 1] == (x >> 8 & 255))) return SCHEAT_ERROR_CORRUPT;
-    if (h->flags & ~(int)(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE)) return SCHEAT_ERROR_VERSION; /* features we do not know */
+    if (h->flags & ~(int)(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE | F_TEXT)) return SCHEAT_ERROR_VERSION; /* features we do not know */
     if (h->level > 9 || v[0] > SCHEAT_FRAME_MAX || v[2] > MEMORY_MAX) return SCHEAT_ERROR_CORRUPT;
     h->content = v[0];
     h->body = v[1];
@@ -232,11 +281,15 @@ static u64 layer_memory(const Layer *l, int nl, int i, u64 tn) {
 /* The memory figure of the header: content, plus the larger of the two stages of decoding (coding the
  * segments; undoing the layers). scratch: extra memory for rebuilding the most demanding stream */
 static u64 plan_memory(const Plan *p, u64 content, const Layer *l, int nl, u64 scratch) {
-    u64 m = nl ? p->n : 0, stage = 0;
+    u64 m = nl ? p->n : 0, coding = 0, stage = 0;
     if (p->groups[SEG_GEN]) {
-        const u64 model = p->codec == CODEC_LZ ? lz_memory() : mix_memory(p->model_bytes, p->codec - CODEC_LITE, p->tab_bits);
-        m += p->bytes[SEG_GEN] / p->groups[SEG_GEN] + (p->warm ? 2 * model : model);
+        const u64 model = p->codec == CODEC_LZ ? lz_memory() : mix_memory(p->model_bytes, (p->codec & 3) - CODEC_LITE, p->tab_bits, p->codec >> 2);
+        coding = p->bytes[SEG_GEN] / p->groups[SEG_GEN] + (p->warm ? 2 * model : model);
     }
+    if (p->groups[SEG_TEXT]) {
+        coding = max_u64(coding, bwt_memory(p->bytes[SEG_TEXT] / p->groups[SEG_TEXT] + SEG));
+    }
+    m += coding;
     for (int i = 0; i < nl; i++) stage = max_u64(stage, layer_memory(l, nl, i, p->n));
     return content + max_u64(m, stage + scratch);
 }
@@ -308,6 +361,7 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
     p->tab_bits = L->tab_bits;
     Analysis A = { cur, cn, p->nseg, p->kind, p->par, &hints, L->codec != CODEC_LZ, L->signals, 0 };
     analyse(e, threads, &A);
+    if (L->text) find_text(e, threads, &A, (L->codec & 3) - CODEC_LITE, L->tab_bits);
     list_segments(e, p);
 
     /* 3. groups that can be coded in parallel */
@@ -323,6 +377,8 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
         g = g > MAX_GROUPS ? MAX_GROUPS : g;
         p->groups[k] = p->cnt[k] ? (u32)(g ? g : 1) : 0;
     }
+    p->groups[SEG_TEXT] = (u32)((p->cnt[SEG_TEXT] + BWT_BLOCK - 1) / BWT_BLOCK);
+    if (p->cnt[SEG_TEXT] || (p->cnt[SEG_GEN] && p->codec & CODEC_SKIP)) flags |= F_TEXT;
     run_jobs(e, p, threads, make_jobs(e, p));
 
     /* 4. write it all down */
@@ -334,19 +390,19 @@ static void compress_frame(Env *e, const u8 *src, size_t n, const scheat_params 
         k = i + 1;
         while (k < p->nseg && p->kind[k] == p->kind[i] && continues(p, (u32)(k - 1), (u32)k)) k++;
         buf_varint(&b, (u64)(k - i - 1) << 3 | p->kind[i]);
-        if (p->kind[i] != SEG_RAW) buf_varint(&b, p->par[i]);
+        if (p->kind[i] < SEG_RAW) buf_varint(&b, p->par[i]);
         if (p->kind[i] == SEG_GEN && p->par[i] >= PAR_CODE) flags |= F_CODE;
     }
     if (p->cnt[SEG_GEN]) {
         buf_u8(&b, (unsigned)p->codec << 5 | (unsigned)p->tab_bits);
         buf_varint(&b, p->warm);
     }
-    for (int k = 0; k < SEG_RAW; k++) if (p->cnt[k]) buf_varint(&b, p->groups[k]);
+    for (int k = 0; k < SEG_KINDS; k++) if (k != SEG_RAW && p->cnt[k]) buf_varint(&b, p->groups[k]);
     for (int i = 0; i < p->njob; i++) buf_varint(&b, p->job[i].c.out.n);
     u64 total = b.n + p->bytes[SEG_RAW] + 8;
     for (int i = 0; i < nl; i++) total += layer[i].sn;
     for (int i = 0; i < p->njob; i++) total += p->job[i].c.out.n;
-    if (total >= (u64)n + 8) { store_frame(src, n, prm->level, flags & ~(int)(F_LAYERS | F_CODE), out); return; }
+    if (total >= (u64)n + 8) { store_frame(src, n, prm->level, flags & ~(int)(F_LAYERS | F_CODE | F_TEXT), out); return; }
     const Header h = { prm->level, flags, n, total, (plan_memory(p, n, layer, nl, scratch) + (1u << 20) - 1) >> 20, 0 };
     buf_need(out, (size_t)total + SCHEAT_HEADER_MAX);
     put_header(out, &h);
@@ -392,9 +448,9 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
     for (size_t i = 0; i < p->nseg;) {
         const u64 v = rd_varint(&r), cnt = (v >> 3) + 1;
         const int kind = (int)(v & 7);
-        if (kind >= SEG_KINDS || cnt > p->nseg - i) CORRUPT(e);
+        if (kind >= SEG_KINDS || cnt > p->nseg - i || (kind == SEG_TEXT && !(h->flags & F_TEXT))) CORRUPT(e);
         u64 par = 0;
-        if (kind != SEG_RAW) {
+        if (kind < SEG_RAW) {
             par = rd_varint(&r);
             if (par >> 32) CORRUPT(e);
             if (kind == SEG_GEN && par >= PAR_CODE) { if (!(h->flags & F_CODE) || !PAR_CODE_OK(par)) CORRUPT(e); }
@@ -411,13 +467,13 @@ static void decompress_body(Env *e, const u8 *b, size_t n, const Header *h, int 
         p->codec = (int)(v >> 5);
         p->tab_bits = (int)(v & 31);
         const u64 w = rd_varint(&r);
-        if (p->codec > CODEC_MAX || p->tab_bits > TAB_BITS_MAX || (p->codec != CODEC_LZ && p->tab_bits < 10) || w > p->cnt[SEG_GEN] || (p->codec == CODEC_LZ && w)) CORRUPT(e);
+        if (p->codec == CODEC_SKIP || (p->codec > CODEC_SKIP && !(h->flags & F_TEXT)) || p->tab_bits > TAB_BITS_MAX || (p->codec != CODEC_LZ && p->tab_bits < 10) || w > p->cnt[SEG_GEN] || (p->codec == CODEC_LZ && w)) CORRUPT(e);
         p->warm = (u32)w;
     }
-    for (int k = 0; k < SEG_RAW; k++)
-        if (p->cnt[k]) {
+    for (int k = 0; k < SEG_KINDS; k++)
+        if (k != SEG_RAW && p->cnt[k]) {
             const u64 g = rd_varint(&r);
-            if (!g || g > MAX_GROUPS || g + (k ? 0 : p->warm) > p->cnt[k]) CORRUPT(e);
+            if (!g || g > MAX_GROUPS || g + (k ? 0 : p->warm) > p->cnt[k] || (k == SEG_TEXT && p->cnt[k] > g * BWT_BLOCK)) CORRUPT(e);
             p->groups[k] = (u32)g;
         }
     const int first = make_jobs(e, p);

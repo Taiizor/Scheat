@@ -37,8 +37,9 @@ static int match_bits(size_t bytes) {
 /* The memory figure is part of the output, so it must never change: this was sizeof(Mix) on
  * 64-bit systems up to version 1.3; now it is 61 KB more. */
 #define MIX_SIZE 14445920u
-size_t mix_memory(size_t bytes, int full, int tab_bits) {
-    return MIX_SIZE + table_buckets(bytes, tab_bits) * sizeof(Bucket) * (size_t)contexts(full) + ((size_t)4 << match_bits(bytes));
+#define SURE_SIZE 394656u       /* what skipping needs in addition */
+size_t mix_memory(size_t bytes, int full, int tab_bits, int skip) {
+    return MIX_SIZE + (skip ? SURE_SIZE : 0u) + table_buckets(bytes, tab_bits) * sizeof(Bucket) * (size_t)contexts(full) + ((size_t)4 << match_bits(bytes));
 }
 
 #define ORDER0 (22 * sizeof(Bucket))
@@ -46,10 +47,11 @@ static void set_tabs(Mix *m) {
     m->order0 = (Bucket *)(void *)((u8 *)m->tab[0] + m->tab_size);
     for (int i = 1; i < contexts(m->full); i++) m->tab[i] = m->tab[0] + (size_t)i * (m->tab_mask + 1u);
 }
-Mix *mix_new(Env *e, size_t bytes, int full, int tab_bits) {
+Mix *mix_new(Env *e, size_t bytes, int full, int tab_bits, int skip) {
     Mix *m = sch_alloc(e, sizeof *m);
     size_t n = table_buckets(bytes, tab_bits);
     m->full = full;
+    m->skip = skip;
     m->tab_mask = (u32)n - 1;
     m->tab_size = n * sizeof(Bucket) * (size_t)contexts(full);
     m->tab[0] = sch_alloc(e, m->tab_size + ORDER0);
@@ -65,7 +67,14 @@ Mix *mix_new(Env *e, size_t bytes, int full, int tab_bits) {
         u16 v = (u16)(65535 * (10 * ones + 4) / (10 * len + 8));
         for (int k = 0; k < 4; k++) for (int i = 0; i <= MIX_CTX; i++) for (int q = 0; q < 4; q++) m->ind[k][i][h][q] = with_stretch(v);
     }
-    for (int i = 0; i < 64; i++) m->mm_p[i] = (u16)(65535 - 20000 / (i + 1));
+    for (int i = 0; i < 64; i++) m->mm_p[i] = (u16)(skip && i > 40 ? 50000 : 65535 - 20000 / (i + 1));
+    Sure *z = &m->sure;
+    for (int i = 0; i < 30; i++) {
+        for (int k = 0; k < 16; k++) z->by_length[i][k] = i < 8 ? 50000 : 62000;
+        for (int k = 0; k < 4; k++) z->w[i][k] = 20000;
+    }
+    for (int i = 0; i < 65536; i++) z->by_last[i] = 57000;
+    for (int i = 0; i < 1 << SURE_BITS; i++) z->by_four[i] = z->by_word[i] = 57000;
     i32 *w = &m->w_c0[0][0][0];
     size_t sets = offsetof(Mix, w_final) / sizeof(i32) / MIX_IN;
     for (size_t i = 0; i < sets * MIX_IN; i++) w[i] = i % MIX_IN == (size_t)(full == 2 ? 31 : full ? 23 : 15) ? 0 : full == 2 ? 7864 : full ? 9830 : 13107;

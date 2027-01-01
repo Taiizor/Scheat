@@ -13,4 +13,6 @@ typedef struct {
     int err;
 } Analysis;
 void analyse(Env *e, int threads, Analysis *a);
+/* Which general segments are better coded as sorted text? full, tab_bits: the model they are compared with */
+void find_text(Env *e, int threads, Analysis *a, int full, int tab_bits);
 #endif

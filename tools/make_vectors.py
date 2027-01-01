@@ -10,8 +10,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "testdata"
 LEVELS = (0, 1, 2, 3, 4, 5, 6, 7, 9)
-SOME = {"memory.gz": (2, 7), "memory.jpg": (3,), "copies.gz": (5, 7)}      # large content: only a few levels, to save time
+SOME = {"memory.gz": (2, 7), "memory.jpg": (3,), "copies.gz": (5, 7), "generated": (6,)}      # large content: only a few levels, to save time
 M = (1 << 64) - 1
+
+def generated():
+    """Enough text to be sorted, in two sections; the tests generate it, too."""
+    text, out, x = (ROOT / "samples/english.txt").read_bytes(), bytearray(), 1
+    while len(out) < 4300000:
+        x = (x * 1103515245 + 12345) & 0xffffffff
+        at = (x >> 8) % (len(text) - 64)
+        out += text[at:at + 4 + (x >> 27)]
+    return bytes(out[:4300000])
 
 def xxh64(b):
     A, B, C, D, E = 11400714785074694791, 14029467366897019727, 1609587929392839161, 9650029242287828579, 2870177450012600261
@@ -48,13 +57,12 @@ def main():
     for old in out.glob("*.scheat"):
         old.unlink()
     lines = ["# sample level size xxh64 compressed_size compressed_xxh64"]
-    for f in sorted((ROOT / "samples").iterdir()):
-        data = f.read_bytes()
-        for level in SOME.get(f.name, LEVELS):
-            packed = subprocess.run([tool, "compress", f"-{level}", "-q", "--stdout", str(f)], check=True, capture_output=True).stdout
-            lines.append(f"{f.name} {level} {len(data)} {xxh64(data):016x} {len(packed)} {xxh64(packed):016x}")
+    for name, data in [(f.name, f.read_bytes()) for f in sorted((ROOT / "samples").iterdir())] + [("generated", generated())]:
+        for level in SOME.get(name, LEVELS):
+            packed = subprocess.run([tool, "compress", f"-{level}", "-q", "--stdout"], input=data, check=True, capture_output=True).stdout
+            lines.append(f"{name} {level} {len(data)} {xxh64(data):016x} {len(packed)} {xxh64(packed):016x}")
             if level in (3, 7):
-                (out / f"{f.name}.{level}.scheat").write_bytes(packed)
+                (out / f"{name}.{level}.scheat").write_bytes(packed)
     (out / "manifest.txt").write_text("\n".join(lines) + "\n")
     print(len(lines) - 1, "vectors")
 

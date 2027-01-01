@@ -23,6 +23,21 @@ static Blob load(const char *dir, const char *name) {
     fclose(f);
     return r;
 }
+/* Enough text to be sorted, in two sections */
+static Blob generated(void) {
+    Blob e = load("samples", "english.txt"), r = { NULL, 4300000 };
+    r.b = malloc(r.n + 64);
+    if (!r.b) exit(2);
+    uint32_t x = 1;
+    for (size_t n = 0, k; n < r.n; n += k) {
+        x = x * 1103515245u + 12345u;
+        k = 4 + (x >> 27);
+        memcpy(r.b + n, e.b + (x >> 8) % (e.n - 64), k);
+    }
+    free(e.b);
+    return r;
+}
+static Blob sample(const char *name) { return strcmp(name, "generated") ? load("samples", name) : generated(); }
 static uint64_t rng = 88172645463325252ull;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 32); }
 
@@ -144,7 +159,7 @@ static void test_roundtrip(void) {
     char what[128];
     scheat_params p;
     for (size_t i = 0; i < n; i++) {
-        if (i && !strcmp(v[i].name, v[i - 1].name)) continue;
+        if ((i && !strcmp(v[i].name, v[i - 1].name)) || !strcmp(v[i].name, "generated")) continue; /* large: see test_vectors */
         Blob b = load("samples", v[i].name);
         for (int l = 0; l <= 9; l++) { scheat_params_init(&p, l); roundtrip(b.b, b.n, &p, v[i].name); }
         scheat_params_init(&p, 7);
@@ -174,7 +189,7 @@ static void test_vectors(void) {
     const Vector *v = vectors(&n);
     CHECK(n > 50, "only %zu vectors", n);
     for (size_t i = 0; i < n; i++) {
-        Blob b = load("samples", v[i].name);
+        Blob b = sample(v[i].name);
         CHECK(b.n == v[i].size && same_hash(b.b, b.n, v[i].hash), "%s: the sample itself changed", v[i].name);
         scheat_params p;
         scheat_params_init(&p, v[i].level);
@@ -184,6 +199,14 @@ static void test_vectors(void) {
         CHECK(!e, "%s", scheat_strerror(e));
         if (!e) {
             CHECK(cn == v[i].packed && same_hash(c, cn, v[i].packed_hash), "%s level %d: %zu bytes instead of %zu, or different ones", v[i].name, v[i].level, cn, v[i].packed);
+            uint8_t *d;
+            size_t dn;
+            if (!strcmp(v[i].name, "generated")) for (int t = 1; t <= 8; t *= 2) { /* the number of threads divides the work */
+                const scheat_dparams dp = { t, 0, 0 };
+                const int r = scheat_decompress_alloc(&d, &dn, c, cn, &dp);
+                CHECK(!r && dn == b.n && !memcmp(d, b.b, dn), "generated, %d threads: %s", t, scheat_strerror(r));
+                if (!r) scheat_free(d);
+            }
             scheat_free(c);
         }
         if (v[i].level == 3 || v[i].level == 7) {
@@ -200,7 +223,8 @@ static void test_vectors(void) {
         free(b.b);
     }
     /* archives of earlier versions must stay readable */
-    static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7", "arm64.elf", "3", "machine.bin", "7", "copies.gz", "7" };
+    static const char *const old[] = { "program.exe", "3", "program.exe", "7", "mixed.bin", "7", "arm64.elf", "3", "machine.bin", "7", "copies.gz", "7",
+                                       "mixed.bin", "6", "opcodes.bin", "9", "tables.bin", "7", "photo.bmp", "6" };
     for (size_t i = 0; i < sizeof old / sizeof *old; i += 2) {
         char name[80];
         snprintf(name, sizeof name, "%s.%s.scheat", old[i], old[i + 1]);
@@ -217,11 +241,12 @@ static void test_vectors(void) {
 
 /* Damaged archives must be refused - never crash, hang or return wrong data */
 static void test_damage(void) {
-    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "opcodes.bin", "arm64.bin", "copies.gz" };
+    static const char *const names[] = { "office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "opcodes.bin", "arm64.bin", "copies.gz", "generated" };
     int undetected = 0;
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
-        Blob b = load("samples", names[k]);
-        for (int l = 1; l <= 7; l += 3) {
+        Blob b = sample(names[k]);
+        const int large = !strcmp(names[k], "generated");
+        for (int l = large ? 6 : 1; l <= 7; l += 3) {
             scheat_params p;
             scheat_params_init(&p, l);
             uint8_t *c, *d;
@@ -229,7 +254,7 @@ static void test_damage(void) {
             if (scheat_compress_alloc(&c, &cn, b.b, b.n, &p)) { CHECK(0, "compress"); continue; }
             uint8_t *t = malloc(cn + 1);
             scheat_dparams dp = { 2, b.n * 4 + 1000, 0 };
-            const int rounds = strcmp(names[k], "copies.gz") ? 25 : 5; /* expands a lot: slow */
+            const int rounds = strcmp(names[k], "copies.gz") && !large ? 25 : 10; /* slow */
             for (int r = 0; t && r < rounds; r++) {
                 memcpy(t, c, cn);
                 size_t tn = cn;

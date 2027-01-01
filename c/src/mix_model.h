@@ -21,6 +21,15 @@
 typedef struct { u16 p; u8 hist, n; } Slot;             /* P(1), last 7 bits, count */
 typedef struct { u16 chk, pad; Slot s[15]; } Bucket;    /* binary tree of 4 bits, 64 bytes */
 
+/* Is the next byte the one after the last match? Answered before the contexts are looked at, and if the answer
+ * is almost certain, this one decision replaces the eight for the bits (since version 1.5) */
+#define SURE_BITS 16
+typedef struct {
+    u16 by_length[30][16];                              /* length of the match, the last four guesses */
+    u16 by_last[65536], by_four[1 << SURE_BITS], by_word[1 << SURE_BITS];     /* the byte, and what comes before it */
+    i32 w[30][4];
+} Sure;
+
 struct Mix {
     /* mixer weights (16 fraction bits), selected by different aspects of the context */
     i32 w_c0[4][256][MIX_IN], w_c1[2048][MIX_IN], w_col[2048][MIX_IN], w_pix[2048][MIX_IN];
@@ -31,12 +40,14 @@ struct Mix {
     u16 ierr[PIX_ERR];
     u32 ind[4][MIX_CTX + 1][256][4];                    /* stretch(p) << 16 | p */
     u16 mm_p[64];
+    Sure sure;
     Bucket *tab[MIX_CTX];
     u32 *mm;
     size_t tab_size, mm_size;
     size_t line, line2, mptr;
     u32 tab_mask, word, prev, prev2, seen;
-    int mm_shift, mlen, full;
+    int mm_shift, mlen, full, skip;
+    u32 mhist;                                          /* the last eight guesses of the match; 0: there is none */
 };
 
 /* ARM64: the last four instructions, and for every opcode the last two */
@@ -77,6 +88,37 @@ static inline void slot_update(Slot *s, int bit) {
     s->n = (u8)(s->n + (s->n < 255));
     const u32 h = (u32)s->hist * 2 + (u32)bit;
     s->hist = (u8)(h > 255 ? (h & 127) | 128 : h);
+}
+#define SURE 65000              /* of 65536: from here on, the one decision is taken */
+#define SURE_GATE 52000         /* and below this, not even considered */
+#define SURE_W (1 << 17)
+typedef struct { int p, n; i32 *w, x[4]; u16 *q[4]; } Guess;
+static inline void sure_guess(Sure *m, Guess *g, int len, u32 hist, u32 c4, u32 word, u32 ch) {
+    const int k = len < 16 ? len : len < 32 ? 16 + (len - 16) / 4 : len < 256 ? 20 + len / 32 : len < 1024 ? 28 : 29;
+    g->q[0] = &m->by_length[k][hist & 15];
+    g->p = *g->q[0];
+    g->n = 1;
+    if (g->p < SURE_GATE) { g->p = 1; return; }
+    g->w = m->w[k];
+    g->q[1] = &m->by_last[(c4 & 255) << 8 | ch];
+    g->q[2] = &m->by_four[(c4 * 0x9E3779B1u ^ (ch + 256) * 0x2F0B4C47u) >> (32 - SURE_BITS)];
+    g->q[3] = &m->by_word[((word + (c4 & 255)) * 0x85EBCA6Bu ^ (ch + 256) * 0x2F0B4C47u) >> (32 - SURE_BITS)];
+    i32 d = 0;
+    for (int i = 0; i < 4; i++) { g->x[i] = stretch16(*g->q[i]); d += g->x[i] * g->w[i]; }
+    const int p = squash14(d >> 10);
+    g->p = p < 1 ? 1 : p > 65520 ? 65520 : p;
+    g->n = 4;
+}
+static inline void sure_learn(Guess *g, int yes) {
+    const i32 y = -yes & 65535;
+    if (g->n > 1) {
+        const i32 e = (y - g->p) * 12 >> 10;
+        for (int i = 0; i < 4; i++) {
+            const i32 v = g->w[i] + ((g->x[i] * e + 8192) >> 14);
+            g->w[i] = v > SURE_W ? SURE_W : v < -SURE_W ? -SURE_W : v;
+            *g->q[i] = (u16)(*g->q[i] + ((y - *g->q[i]) >> (i ? 5 : 6)));
+        }
+    } else *g->q[0] = (u16)(*g->q[0] + ((y - *g->q[0]) >> 6));
 }
 static inline i32 dot(const i32 *w, const i32 *x, int n) {
     i32 s = 0;

@@ -23,7 +23,7 @@ of input, depending on the level.
 |---|---|---|
 | magic | 4 bytes | `53 43 48 54` (`SCHT`) |
 | version, level | u8 | high nibble: format version (1); low nibble: level 0-9, informative |
-| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; bit 2: has layers with ids 4 or 5 (since Scheat 1.2); bit 3: has layer 6 or segments of machine code (since Scheat 1.3); others must be 0 |
+| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; bit 2: has layers with ids 4 or 5 (since Scheat 1.2); bit 3: has layer 6 or segments of machine code (since Scheat 1.3); bit 4: has segments of kind 5, or a codec above 4 (since Scheat 1.5); others must be 0 |
 | content size | varint | at most 2^30 |
 | body size | varint | bytes after the header, checksum included |
 | memory | varint | MiB a single-threaded decoder needs, rounded up (see below) |
@@ -34,9 +34,9 @@ of input, depending on the level.
 *Memory* is an upper bound that decoders must enforce, so that callers can rely on it. In bytes,
 with one thread and without the compressed data itself, it is the content size plus the larger of
 
-1. T (if there are layers), plus the need of the general segments: their total size divided by the
-   number of groups, and the size of one model (two if W > 0), as computed by `plan_memory` in
-   `frame.c`;
+1. T (if there are layers), plus the larger of two: the need of the general segments, which is their total
+   size divided by the number of groups, and the size of one model (two if W > 0); and the need of a block
+   of sorted text. Both are computed by `plan_memory` in `frame.c`;
 2. the most demanding layer, plus the *scratch* memory. A layer needs the size of its data (T for the
    last one, otherwise the original size of the next layer) and the size of its result. The result
    does not count for the first layer, whose result is the content, and for the branch filter, which
@@ -61,11 +61,11 @@ varint  number of layers (at most 8)
 varint  T: size of the data after all layers
 runs    until all ceil(T / 32768) segments are described:
           varint  (count - 1) << 3 | kind
-          varint  parameter                        (absent for kind 4)
+          varint  parameter                        (absent for kinds 4 and 5)
 if there are segments of kind 0:
           u8      codec << 5 | table_bits
           varint  W: number of warm-up segments
-per kind 0..3 that occurs:
+per kind 0..3 and 5 that occurs:
           varint  number of groups (1..256)
 varint  size of every job's stream, in job order
 bytes   side information of every layer, in the order above
@@ -89,6 +89,7 @@ shorter). Each has a kind:
 | 2 | stereo | signal coder | sample layout |
 | 3 | pixels | signal coder | pixels |
 | 4 | raw | nothing | none |
+| 5 | sorted text | section 9 (only with flag bit 4) | none |
 
 A *pixel* parameter is `class << 14 | row`: rows of `row` bytes (32-16383) and
 1, 3 or 4 bytes per pixel for class 1, 2, 3.
@@ -108,7 +109,10 @@ The segments of each kind, in order, form a list. Kind 0: the first W segments a
 the *warm-up*. The remaining n segments of a list are divided into G groups; group g
 holds list items `W + n*g/G` up to `W + n*(g+1)/G` (integer division, W = 0 for the
 other kinds). Every group is one **job** with its own arithmetic coder stream. Job
-order: the warm-up (if W > 0), the groups of kind 3, 2, 1, then those of kind 0.
+order: the warm-up (if W > 0), kind 5, the groups of kind 3, 2, 1, then those of kind 0.
+
+The groups of kind 5 are called *blocks* and have at most 2048 segments (64 MiB). A block of n segments has
+S = ceil(n / 128) *sections*, and each section, with the segments `n*i/S` up to `n*(i+1)/S`, is one job.
 
 A job sees its segments as one contiguous buffer. General jobs that use context
 mixing with W > 0 start from a copy of the model left behind by the warm-up job, and
@@ -278,7 +282,7 @@ LZ77 with a 12-state history, four repeated distances and context-coded tokens i
 style of LZMA (`lz.c`). The first (raw) bit tells whether the low two bits of the position
 are used as context. Lengths are 2-273.
 
-## 7. Codecs 1-3: context mixing
+## 7. Codecs 1-3 and 5-7: context mixing
 
 Every bit is predicted by 6, 9-10 or 14 context models (codec 1, 2, 3) plus a match
 model; a gated linear network with integer weights combines the predictions, adaptive
@@ -289,7 +293,19 @@ is integer, except for that pixel prediction. In machine code the contexts are m
 instructions. For x86, a small parser (`code.h`) tells which part of an instruction comes next; it
 starts anew with every stretch, does not know every instruction, and decides only what a context is.
 
-`table_bits` is 10 to 22. The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
+**Codecs 5, 6 and 7** (since Scheat 1.5, only with flag bit 4) are codecs 1, 2 and 3 with two changes.
+
+- The match model follows a match even after a wrong guess, until eight guesses in a row were wrong. If fewer than
+  six bytes agreed since the last wrong one, it looks for a new place, like codecs 1-3, but compares at most 32 bytes.
+- Before anything else, except in pixels, the model estimates from four adaptive probabilities whether the next byte is
+  the one that follows the match: by the length of the match and the last four guesses, by the last byte, the last
+  four bytes, and the word so far, the latter three together with the expected byte (`sure_guess`, `sure_learn` in
+  `mix_model.h`). If the estimate is at least 65000/65536, the answer is coded as one bit. If it is yes, the byte is
+  complete, and no other part of the model sees or learns it; only the history goes on. In all other cases the byte is
+  coded as usual. The four probabilities learn from every estimate; the latter three are left out while the first one
+  is below 52000/65536.
+
+Codec 4 is invalid. `table_bits` is 10 to 22. The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
 bytes per context, where `size` is 32768 times the number of segments a job sees at most:
 W plus the group size, rounded up.
 
@@ -304,7 +320,30 @@ are carried out in exactly the order of `rls.h`. Implementations must not use fu
 multiply-add, extended precision or reassociation: the smallest difference makes the
 decoder lose track. The content check detects such a mistake.
 
-## 9. Limits
+## 9. Sorted text
+
+A block is transformed as a whole by Burrows and Wheeler's method (`bwt.c`). Think of all n + 1 suffixes of the block,
+including the empty one, in ascending order: a suffix comes before every longer one that begins with it. The result
+lists the byte *before* each suffix, without the suffix that is the whole block, which has none. So it has n bytes, and
+takes the places of the block's segments, in order.
+
+The first section begins with eight numbers of 32 bits (raw, most significant bit first): the position in the sorted list
+(the empty suffix has position 0) of the suffixes that start at 0, d, 2d, ... 7d, where `d = n / 32768 * 4096` (integer
+division). One would be enough; eight allow a decoder to work in eight places at once.
+
+Then every section, with a model of its own, codes its bytes. Let `last` be the last byte (initially 0), `run` the
+number of times it was repeated, and `other` the byte before the run (initially 0). Probabilities have 16 bits and move
+by `1/2^rate` of the distance; all guesses are clamped to 16..65519.
+
+1. If `run` >= 3, one bit says whether `last` comes again. Its probability is `(5a + 6b + 5c) >> 4` with `a` by the length
+   of the run (rate 7), `b` by its length, more roughly, and `last` (rate 5), and a single `c` (rate 4).
+2. Otherwise, or if the answer is no, the byte follows, most significant bit first. With `r` being the bits so far after
+   a leading 1, `p = (7 recent[r] + 7 after[last][r] + 2 after[other][r]) >> 4`. An interpolated table with 17 entries,
+   selected by min(run, 3), by whether the byte can still be `last`, and by `r`, gives `q`; the guess is
+   `(3q + p) >> 2`. `recent` has the rate 2, `after[last]` 4, and the two table entries next to `p` 6;
+   `after[other]` is only read.
+
+## 10. Limits
 
 | | |
 |---|---|
@@ -314,7 +353,7 @@ decoder lose track. The content check detects such a mistake.
 | Groups per kind | 256 |
 | Size of a file | unlimited (frames are independent) |
 
-## 10. Compatibility
+## 11. Compatibility
 
 The version nibble changes when old decoders could misread new files. Additions that old
 decoders do not know set a flag bit, and only in frames that use them:
@@ -323,6 +362,7 @@ decoders do not know set a flag bit, and only in frames that use them:
 |---|---|---|
 | bit 2 | Scheat 1.2 | layers 4 and 5; typically archives with programs or with large binary data |
 | bit 3 | Scheat 1.3 | layer 6 and segments of machine code; typically archives with ARM64 programs, or with any programs at levels 6-9 |
+| bit 4 | Scheat 1.5 | sorted text and codecs 5-7; all archives of levels 6-9 |
 
 Older versions refuse such a frame and say that it was written by a newer version. Every
 decoder must read all files of older versions. Encoders are free to make different decisions;

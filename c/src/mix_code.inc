@@ -34,6 +34,8 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
     u32 word = m->word, prev = m->prev, prev2 = m->prev2;
     size_t line = m->line, line2 = m->line2, mptr = m->mptr;
     int mlen = m->mlen;
+    u32 mhist = m->mhist;
+    const int skip = m->skip;
     double pd = 0;
     i32 pd32 = 0, slope = 0;
     Rls *ir = NULL;
@@ -71,7 +73,29 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
         const u32 c4 = (u32)c8, c1 = c4 & 255;
         const u32 mh = (u32)((c8 & 0xffffffffffffull) * 0x9E3779B97F4A7C15ull >> m->mm_shift);
         PREFETCH(&m->mm[mh]);
-        u32 h[16] = { 0 }, col = 0, near1 = c1;
+        if (mode == 4 && par & 4 && !(((u32)pos - par) & 3)) { /* the last four bytes were an instruction */
+            for (int i = 3; i; i--) arm.w[i] = arm.w[i - 1];
+            arm.w[0] = c4;
+            arm.same2[c4 >> 24] = arm.same[c4 >> 24];
+            arm.same[c4 >> 24] = c4;
+        }
+        u32 h[16] = { 0 }, col = 0, near1 = c1, ch, next = 0;    /* next: what follows the match */
+        Guess guess = { 0 };
+        if (skip && mhist) { /* follow the match, even after a mistake */
+            const int ok = s[mptr++] == c1;
+            mhist = (mhist * 2 + (u32)ok) & 255;
+            mlen = ok ? mlen + (mlen < 65535) : 0;
+            if (mhist && mode != 3) {
+                ch = next = s[mptr];
+                sure_guess(&m->sure, &guess, mlen, mhist, c4, word, ch);
+                if (guess.p >= SURE) {
+                    const int yes = rc_bit(c, (u32)guess.p, c->mode == RC_DEC ? 0 : s[pos] == ch);
+                    sure_learn(&guess, yes);
+                    guess.p = 0;
+                    if (yes) goto known;
+                }
+            }
+        }
 #define ORDER(n) ((u32)((((n) == 8 ? c8 : c8 & ((1ull << (8 * (n) & 63)) - 1)) + 1) * 0x9E3779B97F4A7C15ull >> 32) + (n))
         if (mode == 0) {
             const u32 wh = word * 0x2F0B4C47u;
@@ -142,12 +166,6 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
 #define CTX(key, x, i) ((((key) ^ ((u32)(x) + (i) * 0x1000193u) * 0x85EBCA6Bu) * 0x6F4F2A35u) + (i))
             if (par & 4) { /* ARM64, opcodes first */
                 const u32 j = ((u32)pos - par) & 3, now = j ? c4 & ((1u << (8 * j)) - 1) : 0; /* this instruction so far */
-                if (!j) {
-                    for (int i = 3; i; i--) arm.w[i] = arm.w[i - 1];
-                    arm.w[0] = c4;
-                    arm.same2[c4 >> 24] = arm.same[c4 >> 24];
-                    arm.same[c4 >> 24] = c4;
-                }
                 const u32 w1 = arm.w[0], w2 = arm.w[1], op1 = w1 >> 24, sh = 24 - 8 * j;
                 const u32 op = j ? now >> (8 * (j - 1)) : 256, same = j ? arm.same[op] : 0, same2 = j ? arm.same2[op] : 0;
                 const u32 k = (now + 1) * 0x9E3779B1u + j * 0x2F0B4C47u, kop = (op + 1) * 0x85EBCA6Bu + j * 0x2F0B4C47u;
@@ -195,8 +213,8 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
             }
 #undef CTX
         } else {
-            const u32 ch = (u32)(pos % bpp);
-            ir = &m->ir[ch];
+            const u32 plane = (u32)(pos % bpp);
+            ir = &m->ir[plane];
             pd = pix_predict(ir, s, pos, lim, off, noff);
             pd32 = (i32)(pd * 32 + 0.5);
 #define PX(o) (pos >= lim + (o) ? (u32)s[pos - (o)] : 0u)
@@ -218,7 +236,7 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
                     h[10] = (pr << 8 | w) + (1u << 24); h[11] = (pr << 8 | n) + (2u << 24); h[12] = (n << 16 | nn << 8 | ne) + (3u << 24); h[13] = (w << 16 | ww << 8 | (u32)gr) + (4u << 24);
                 }
             } else { h[0] = v1; h[1] = v3; h[2] = v5; h[3] = v6; h[4] = v7; h[5] = v8; }
-            for (int i = 0; i < na; i++) h[i] = (h[i] ^ ch << 28) * 0x9E3779B1u + (u32)i * 0x5BD1E995u + 11;
+            for (int i = 0; i < na; i++) h[i] = (h[i] ^ plane << 28) * 0x9E3779B1u + (u32)i * 0x5BD1E995u + 11;
             col = pr;
         }
 #undef ORDER
@@ -226,19 +244,27 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
         for (int i = 0; i < na; i++) PREFETCH_BUCKET(m, i, h[i], mask);
 
         /* ---- long match: where did the last six bytes occur before? ---- */
-        if (mlen > 0 && s[mptr] == c1) { mptr++; if (mlen < 65535) mlen++; }
+        if (skip) {
+            if (mlen < MATCH_MIN && pos >= MATCH_MIN && m->mm[mh]) { /* a better one? */
+                const size_t at = m->mm[mh];
+                int l = 0;
+                while (l < 32 && (size_t)l < at && s[at - 1 - (size_t)l] == s[pos - 1 - (size_t)l]) l++;
+                if (l >= MATCH_MIN) { mptr = at; mlen = l; mhist = 255; }
+            }
+        } else if (mlen > 0 && s[mptr] == c1) { mptr++; if (mlen < 65535) mlen++; }
         else mlen = 0;
         if (pos >= MATCH_MIN) {
-            if (!mlen && m->mm[mh]) {
+            if (!skip && !mlen && m->mm[mh]) {
                 mptr = m->mm[mh];
                 while (mlen < 400 && (size_t)mlen < mptr && s[mptr - 1 - (size_t)mlen] == s[pos - 1 - (size_t)mlen]) mlen++;
                 if (mlen < MATCH_MIN) mlen = 0;
             }
             m->mm[mh] = (u32)pos;
         }
-        const int ml = mlen < 16 ? mlen : mlen < 32 ? 16 + (mlen - 16) / 4 : mlen < 400 ? 20 + mlen / 32 : 40;
+        const int found = skip ? mhist != 0 : mlen > 0;
+        const int ml = found && !mlen ? 41 + (int)(mhist >> 1 & 1) : mlen < 16 ? mlen : mlen < 32 ? 16 + (mlen - 16) / 4 : mlen < 400 ? 20 + mlen / 32 : 40;
         const int mq = mlen < 16 ? 1 : mlen < 32 ? 2 : 3;
-        const u32 expect = mlen > 0 ? s[mptr] | 256u : 0;
+        const u32 expect = found ? s[mptr] | 256u : 0;
 
         const i32 lr = (i32)(393 + 5369856 / (4096 + m->seen));
         if (m->seen < 1u << 30) m->seen++;
@@ -250,7 +276,7 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
         u32 c0 = 1;
         const int byte = c->mode == RC_DEC ? 0 : s[pos];
 
-        i32 agrees = mlen > 0 ? -1 : 0, pm = m->mm_p[ml];   /* does the predicted byte agree so far? How sure is that? */
+        i32 agrees = found ? -1 : 0, pm = m->mm_p[ml];   /* does the predicted byte agree so far? How sure is that? */
 #if MIX_AVX2
 #include "mix_avx2.inc"
 #else
@@ -355,8 +381,11 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
 #endif
         m->mm_p[ml] = (u16)pm;
 
+        ch = c0 & 255;
+        if (guess.p) sure_learn(&guess, ch == next);
+
         /* ---- update the history ---- */
-        u32 ch = c0 & 255;
+    known:
         if (c->mode == RC_DEC) s[pos] = (u8)ch;
         if (mode == 3) {
             const int d = (int)ch - (int)col;
@@ -378,6 +407,7 @@ MIX_SCOPE void MIX_NAME(Mix *m, Rc *c, u8 *s, size_t a, size_t end, u32 par) {
     m->line2 = line2;
     m->mptr = mptr;
     m->mlen = mlen;
+    m->mhist = mhist;
 }
 #undef LANES
 #undef LANE1

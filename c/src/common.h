@@ -227,7 +227,7 @@ u32 rc_num(Rc *c, NumModel *m, u32 v);            /* Elias-gamma style, adaptive
 
 /* ---------- segments ---------- */
 #define SEG 32768u
-enum { SEG_GEN, SEG_MONO, SEG_STEREO, SEG_PIX8, SEG_RAW, SEG_KINDS };
+enum { SEG_GEN, SEG_MONO, SEG_STEREO, SEG_PIX8, SEG_RAW, SEG_TEXT, SEG_KINDS };     /* the last two have no parameter */
 
 /* A region known to be uncompressed pixels or audio (found by the parsers) */
 /* Parameters of machine code among the general segments; only in hints and for context mixing */

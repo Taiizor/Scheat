@@ -1,6 +1,9 @@
 /* Per-segment analysis: text, records, pixels, sound or incompressible?
  * Copyright (c) 2026 Taiizor. MIT License. */
 #include "analyse.h"
+#include "bwt.h"
+#include "lz.h"
+#include "mix.h"
 #include "rls.h"
 #include "sampled.h"
 
@@ -226,4 +229,101 @@ void analyse(Env *e, int threads, Analysis *A) {
         if (same * 2 <= all) A->par[i] = 1;
     }
     sch_free(e, p);
+}
+
+/* ---------- sorted text ---------- */
+/* Sorting codes prose and databases ten times as fast as the mixer, and as well if there is enough of them;
+ * program sources, tables and markup need up to a third more space with it. So each megabyte is first compared
+ * with what the fastest level makes of it, which rules out programs. Then a piece is coded with both; similar
+ * neighbours share the answer. */
+#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
+#define TEXT_MIN TRIAL
+#else
+#define TEXT_MIN 64u                                    /* segments: with less, the mixer needs less space */
+#endif
+#define TRIAL 8u                                        /* segments */
+typedef struct { u32 sorted, ratio, like; int yes; } Trial;     /* bytes; compared with level 1, in percent; who is tested instead */
+typedef struct { const Analysis *a; const u32 *seg; size_t cnt; Trial *trial; int full, tab_bits, err; } Trials;
+/* Bytes that n segments in the middle of a chunk need if they are sorted. What they contain is left in s */
+static u32 sorted_size(Env *e, const Trials *t, int j, u32 n, u8 *s, size_t *len, const u32 **from) {
+    const size_t i0 = (size_t)j * CHUNK, cnt = min_sz(CHUNK, t->cnt - i0);
+    const u32 *seg = *from = t->seg + i0 + (cnt - n) / 2;
+    *len = 0;
+    for (u32 i = 0; i < n; i++) {
+        const size_t at = (size_t)seg[i] * SEG, l = min_sz(SEG, t->a->n - at);
+        memcpy(s + *len, t->a->s + at, l);
+        *len += l;
+    }
+    u8 *sorted = sch_alloc_raw(e, *len);
+    u32 row[BWT_ROWS];
+    Rc *c = sch_alloc(e, sizeof *c);
+    rc_start_dry(c);
+    bwt_sort(e, s, *len, sorted, row);
+    bwt_code(e, c, sorted, *len);
+    return (u32)(c->cost >> 19);
+}
+static void compare_with_lz(void *ctx, int j) {
+    Trials *t = ctx;
+    Trial *r = &t->trial[j];
+    if (t->cnt - (size_t)j * CHUNK < TRIAL) return;     /* the rest at the end */
+    Env env, *e = &env;
+    sch_env_init(e);
+    if (setjmp(e->jb)) { t->err = e->err; sch_env_free(e); return; }
+    u8 *s = sch_alloc_raw(e, TRIAL * SEG + 8);
+    Rc *c = sch_alloc(e, sizeof *c);
+    size_t n;
+    const u32 *seg;
+    r->sorted = sorted_size(e, t, j, TRIAL / 2, s, &n, &seg);
+    rc_start_enc(c, e);
+    lz_encode(e, c, s, n, 1);
+    rc_finish(c);
+    r->ratio = (u32)(r->sorted * 100ull / (c->out.n + 1));
+    sch_env_free(e);
+}
+static void compare_with_mix(void *ctx, int j) {
+    Trials *t = ctx;
+    Trial *r = &t->trial[j];
+    if (r->like != (u32)j) return;
+    Env env, *e = &env;
+    sch_env_init(e);
+    if (setjmp(e->jb)) { t->err = e->err; sch_env_free(e); return; }
+    u8 *s = sch_alloc_raw(e, TRIAL * SEG + 8);
+    Rc *c = sch_alloc(e, sizeof *c);
+    size_t n;
+    const u32 *seg;
+    const u64 sorted = sorted_size(e, t, j, TRIAL, s, &n, &seg);
+    Mix *m = mix_new(e, n, t->full, t->tab_bits, 1);
+    rc_start_dry(c);
+    for (size_t i = 0; i < TRIAL; i++) mix_code(m, c, s, i * SEG, min_sz((i + 1) * SEG, n), t->a->par[seg[i]]);
+    r->yes = sorted * 100 <= (c->cost >> 19) * 110;
+    sch_env_free(e);
+}
+void find_text(Env *e, int threads, Analysis *a, int full, int tab_bits) {
+    u32 *seg = sch_alloc_raw(e, (a->nseg + 1) * sizeof *seg);
+    Trials t = { a, seg, 0, NULL, full, tab_bits, 0 };
+    for (size_t i = 0; i < a->nseg; i++) if (a->kind[i] == SEG_GEN && a->par[i] <= RECORD_MAX) seg[t.cnt++] = (u32)i;
+    if (t.cnt >= TEXT_MIN) {
+        const u32 chunks = (u32)((t.cnt + CHUNK - 1) / CHUNK);
+        size_t found = 0;
+        t.trial = sch_alloc(e, chunks * sizeof *t.trial);
+        sch_parallel(threads, (int)chunks, compare_with_lz, &t);
+        const Trial *last = NULL;
+        for (u32 j = 0; j < chunks; j++) {
+            Trial *r = &t.trial[j];
+            r->like = ~0u;
+            if (t.cnt - (size_t)j * CHUNK < TRIAL) { r->like = j ? t.trial[j - 1].like : ~0u; break; }
+            if (r->ratio > 92) continue;
+            const int near = last && r->ratio <= last->ratio + 5 && last->ratio <= r->ratio + 5 && r->sorted <= last->sorted / 4 * 5 && last->sorted <= r->sorted / 4 * 5;
+            r->like = near ? last->like : j;
+            if (!near) last = r;
+        }
+        if (!t.err) sch_parallel(threads, (int)chunks, compare_with_mix, &t);
+        if (t.err) sch_fail(e, t.err);
+#define IS_TEXT(i) (t.trial[(i) / CHUNK].like != ~0u && t.trial[t.trial[(i) / CHUNK].like].yes)
+        for (size_t i = 0; i < t.cnt; i++) found += (size_t)IS_TEXT(i);
+        for (size_t i = 0; i < t.cnt && found >= TEXT_MIN; i++) if (IS_TEXT(i)) { a->kind[seg[i]] = SEG_TEXT; a->par[seg[i]] = 0; }
+#undef IS_TEXT
+        sch_free(e, t.trial);
+    }
+    sch_free(e, seg);
 }

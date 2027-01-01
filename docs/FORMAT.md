@@ -23,7 +23,7 @@ of input, depending on the level.
 |---|---|---|
 | magic | 4 bytes | `53 43 48 54` (`SCHT`) |
 | version, level | u8 | high nibble: format version (1); low nibble: level 0-9, informative |
-| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; bit 2: has layers with ids 4 or 5 (since Scheat 1.2); others must be 0 |
+| flags | u8 | bit 0: content is a tar stream made by the tool; bit 1: stored; bit 2: has layers with ids 4 or 5 (since Scheat 1.2); bit 3: has layer 6 or segments of machine code (since Scheat 1.3); others must be 0 |
 | content size | varint | at most 2^30 |
 | body size | varint | bytes after the header, checksum included |
 | memory | varint | MiB a single-threaded decoder needs, rounded up (see below) |
@@ -84,7 +84,7 @@ shorter). Each has a kind:
 
 | Kind | Name | Coded by | Parameter |
 |---|---|---|---|
-| 0 | general | codec given above (section 6 or 7) | section 7: 0 text, 1 binary, 2-16383 record length, or pixels |
+| 0 | general | codec given above (section 6 or 7) | section 7: 0 text, 1 binary, 2-16383 record length, pixels, or machine code |
 | 1 | mono | signal coder (section 8) | sample layout |
 | 2 | stereo | signal coder | sample layout |
 | 3 | pixels | signal coder | pixels |
@@ -92,6 +92,9 @@ shorter). Each has a kind:
 
 A *pixel* parameter is `class << 14 | row`: rows of `row` bytes (32-16383) and
 1, 3 or 4 bytes per pixel for class 1, 2, 3.
+
+A *machine code* parameter (only with flag bit 3) is 65536 for x86 code in 32 bits, 65537 in 64 bits, both as
+layer 4 leaves it, or 65540-65543 for ARM64 code as layer 6 leaves it, with the phase in the low two bits.
 
 A *sample layout* is: bits 0-12 image width in samples (mono only; 0: not an image,
 otherwise 32-4096), bit 13 big-endian samples, bit 14 samples of 24 instead of 16
@@ -158,8 +161,8 @@ The layer can occur several times, for example for a PNG inside a ZIP inside a g
 
 Relative call targets in executables are made absolute. Side information: varint count,
 then per region varint gap since the previous region's end and varint
-`length << 2 | architecture` (1: x86, 2: ARM64). See `x86_inverse()` and `arm64()` in
-`filters.c`. Since Scheat 1.2, encoders use layer 4 for x86 and this one for ARM64 only.
+`length << 2 | architecture` (1: x86, 2: ARM64). See `branch_inverse()` in `filters.c`.
+Encoders no longer use this layer: layer 4 has replaced it for x86 in Scheat 1.2, layer 6 for ARM64 in 1.3.
 
 ### 4.3 Long repeats (id 3)
 
@@ -210,6 +213,41 @@ an arithmetic coder stream. For each copy: the gap (`rc_num`), `(length - 256) /
 adaptive bit that tells whether the distance is the same as that of the previous copy (0 for the first),
 and if not, the distance (`rc_num`). Gap, length and distance have adaptive models of their own.
 
+### 4.6 ARM64 code (id 6)
+
+Addresses in calls, distant jumps and data accesses are made absolute and moved into three streams.
+The instructions stay in place, with the most significant byte first. Side information:
+
+```
+varint  number of regions
+        per region:
+          varint  gap since the end of the previous region, in blocks of 4096 bytes
+          varint  length in blocks * 4 + phase
+          varint  page offset, 0 to 1023
+varint  number of addresses in stream 0 (calls), 1 (jumps), 2 (data)
+bytes   arithmetic coder stream: one adaptive bit per marked instruction, with the stream as the context
+```
+
+The data is: the original data with changed instructions, zero bytes up to a multiple of 4, then the
+three streams of 32-bit big-endian numbers. If a region begins with block `f`, its instructions are the
+32-bit words at `a = 4096 f + phase`, `a + 4`, ... that end before the region or the data does. All
+other bytes are unchanged. The *instruction number* of the word at `i` is
+`1024 f + page offset + (i - a) / 4`; the number divided by 1024 is its *page*.
+
+To undo it, read every instruction as a big-endian number `w` and write it in little-endian order after
+the following changes. For every register 0-31 there may be a *waiting* number, none at the start of a
+region. `d` and `n` are bits 0-4 and 5-9 of `w`.
+
+| `w` | Change |
+|---|---|
+| `94000000` (BL) or `14000000` (B) | Decode a bit with context 0 or 1. If it is 1, take the next number of that stream, subtract the instruction number, and put the low 26 bits into bits 0-25. |
+| `w & 9f000000 = 90000000` (ADRP) | Nothing waits for register `d` any longer. If bits 5-23, 29 and 30 are all 0, decode a bit with context 2. If that is 1, take the next number `x` of stream 2. `x / 4096` minus the page of the instruction is the distance: its bits 0-1 become bits 29-30, its bits 2-20 become bits 5-23. `x mod 4096` waits for register `d` during the next 8 instructions. |
+| ADD, load or store with an offset (below), and a number waits for register `n` | If bits 10-21 are 0, they become that number, shifted right by `s`. Nothing waits for register `n` any longer. |
+
+Instructions with an offset are those with `w & ffc00000 = 91000000`, where `s = 0`, and those with
+`w & 3b000000 = 39000000`, where `s` is the number in bits 30-31, plus 4 if bits 23 and 26 are both 1;
+the latter only if `s` is at most 4.
+
 ## 5. Arithmetic coder
 
 A binary arithmetic coder with 64-bit state and 16-bit probabilities. To decode a bit
@@ -247,7 +285,9 @@ model; a gated linear network with integer weights combines the predictions, ada
 probability maps refine the result (`mix.c`, `mix_code.inc`). The contexts depend on the
 segment parameter: words and columns for text, skipping contexts for binary data, the
 rows above for records, and a least-squares pixel prediction for images. All arithmetic
-is integer, except for that pixel prediction.
+is integer, except for that pixel prediction. In machine code the contexts are made of whole
+instructions. For x86, a small parser (`code.h`) tells which part of an instruction comes next; it
+starts anew with every stretch, does not know every instruction, and decides only what a context is.
 
 `table_bits` is 10 to 22. The model tables have `min(2^table_bits, smallest power of two >= max(1024, size / 2))` buckets of 64
 bytes per context, where `size` is 32768 times the number of segments a job sees at most:
@@ -282,6 +322,7 @@ decoders do not know set a flag bit, and only in frames that use them:
 | Flag | Needed since | Meaning |
 |---|---|---|
 | bit 2 | Scheat 1.2 | layers 4 and 5; typically archives with programs or with large binary data |
+| bit 3 | Scheat 1.3 | layer 6 and segments of machine code; typically archives with ARM64 programs, or with any programs at levels 6-9 |
 
 Older versions refuse such a frame and say that it was written by a newer version. Every
 decoder must read all files of older versions. Encoders are free to make different decisions;

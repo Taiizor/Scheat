@@ -5,7 +5,18 @@ use crate::common::*;
 use crate::rls::*;
 use crate::sampled::*;
 
-/// A region known to be uncompressed pixels or audio (found by the parsers).
+/// Parameters of machine code among the general segments: this and above. Only in hints and
+/// for context mixing.
+pub(crate) const PAR_CODE: u32 = 65536;
+/// + 1: 64-bit.
+pub(crate) const PAR_X86: u32 = PAR_CODE;
+/// + position of the first instruction modulo 4.
+pub(crate) const PAR_ARM64: u32 = PAR_CODE | 4;
+pub(crate) fn code_par_ok(par: u32) -> bool {
+    matches!(par - PAR_CODE, 0 | 1 | 4..8)
+}
+
+/// A region known to be uncompressed pixels or audio (found by the parsers), or machine code.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hint {
     pub(crate) a: usize,
@@ -28,6 +39,13 @@ impl Hints {
     pub(crate) fn add(&mut self, a: usize, end: usize, kind: u8, par: u32) {
         self.h.push(Hint { a, end, par, kind });
     }
+    /// Regions of machine code: start, end, parameter.
+    pub(crate) fn add_code(&mut self, list: Vec<(usize, usize, u32)>) {
+        for (a, end, par) in list {
+            self.add(a, end, SEG_GEN, par);
+        }
+        self.sort();
+    }
     pub(crate) fn add_pixels(&mut self, a: usize, end: usize, row: usize, bpp: usize) {
         if !(32..=PIX_ROW_MAX).contains(&row) || end < a + 2 * row {
             return;
@@ -48,11 +66,21 @@ impl Hints {
                 shift += ed[k].ins as i64 - ed[k].del as i64;
                 k += 1;
             }
+            let moved = |x: usize, shift: i64| (x as i64 + shift) as usize;
             if k < ed.len() && ed[k].at < x.end {
-                return false; // touched: forget it
+                if x.par < PAR_CODE {
+                    return false; // touched: forget it
+                }
+                // but code stays code
+                x.a = moved(if ed[k].at < x.a { ed[k].at + ed[k].ins } else { x.a }, shift);
+                while k < ed.len() && ed[k].at + ed[k].del <= x.end {
+                    shift += ed[k].ins as i64 - ed[k].del as i64;
+                    k += 1;
+                }
+                x.end = moved(if k < ed.len() { x.end.min(ed[k].at) } else { x.end }, shift);
+            } else {
+                (x.a, x.end) = (moved(x.a, shift), moved(x.end, shift));
             }
-            x.a = (x.a as i64 + shift) as usize;
-            x.end = (x.end as i64 + shift) as usize;
             true
         });
     }

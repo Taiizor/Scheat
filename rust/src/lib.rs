@@ -32,7 +32,9 @@
 #![allow(clippy::needless_range_loop, clippy::precedence, clippy::collapsible_if)]
 
 mod analyse;
+mod arm64;
 mod bits;
+mod code;
 mod common;
 mod deflate;
 mod filters;

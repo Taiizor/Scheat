@@ -4,6 +4,7 @@
 //! streams: calls, jumps, data. The code without them repeats far better, and so do the
 //! addresses among themselves.
 
+use crate::code::has_address;
 use crate::common::*;
 use crate::media::*;
 use crate::thread::parallel_map;
@@ -18,26 +19,6 @@ const DATA: usize = 2;
 const STREAMS: usize = 3;
 const CONTEXTS: usize = 258 + 256;
 
-/// Opcodes that are often followed by a ModRM byte and an address. 1: one-byte opcodes,
-/// 2: after 0x0f.
-static OPCODES: [u8; 256] = {
-    const ONE: [u8; 23] =
-        [0x03, 0x0b, 0x23, 0x2b, 0x33, 0x38, 0x39, 0x3a, 0x3b, 0x63, 0x80, 0x81, 0x83, 0x85, 0x88, 0x89, 0x8a, 0x8b, 0x8d, 0xc6, 0xc7, 0xf6, 0xff];
-    const TWO: [u8; 25] =
-        [0x10, 0x11, 0x12, 0x16, 0x28, 0x29, 0x2e, 0x2f, 0x54, 0x57, 0x58, 0x59, 0x5c, 0x5e, 0x6e, 0x6f, 0x7f, 0xaf, 0xb1, 0xb6, 0xb7, 0xbe, 0xbf, 0xc1, 0xef];
-    let mut op = [0; 256];
-    let mut i = 0;
-    while i < ONE.len() {
-        op[ONE[i] as usize] |= 1;
-        i += 1;
-    }
-    i = 0;
-    while i < TWO.len() {
-        op[TWO[i] as usize] |= 2;
-        i += 1;
-    }
-    op
-};
 /// May an address follow the byte `x`, which comes after `q` and `p`? Returns its stream
 /// and the context for the decision.
 #[inline(always)]
@@ -48,7 +29,7 @@ fn follows(q: u8, p: u8, x: u8, x64: bool) -> Option<(usize, usize)> {
         Some((JUMPS, 256))
     } else if p == 0x0f && x & 0xf0 == 0x80 {
         Some((JUMPS, 257))
-    } else if x64 && x & 0xc7 == 5 && OPCODES[p as usize] & (if q == 0x0f { 3 } else { 1 }) != 0 {
+    } else if x64 && has_address(q, p, x) {
         Some((DATA, 258 + p as usize)) // RIP-relative
     } else {
         None
@@ -132,7 +113,7 @@ pub(crate) fn split_forward(threads: usize, b: &[u8], h: &mut Hints) -> Option<(
     let mut c = Rc::encoder();
     let mut flag = [Prob::INIT; CONTEXTS];
     let mut adr: [Vec<u8>; STREAMS] = Default::default();
-    let (mut list, mut ed) = (Vec::new(), Vec::new());
+    let (mut list, mut ed, mut found) = (Vec::new(), Vec::new(), Vec::new());
     let mut t = Vec::with_capacity(n + 3);
     let (mut done, mut k) = (0, 0);
     while k < kind.len() {
@@ -169,6 +150,7 @@ pub(crate) fn split_forward(threads: usize, b: &[u8], h: &mut Hints) -> Option<(
         put_varint(&mut list, (first - done.div_ceil(BLOCK)) as u64);
         put_varint(&mut list, ((k - first) as u64) << 1 | x64 as u64);
         ed.push(Edit { at: a, del: end - a, ins: t.len() - before });
+        found.push((before, t.len(), PAR_X86 + x64 as u32));
         done = end;
     }
     if adr.iter().map(Vec::len).sum::<usize>() < 4 * 64 {
@@ -185,6 +167,7 @@ pub(crate) fn split_forward(threads: usize, b: &[u8], h: &mut Hints) -> Option<(
     }
     side.extend(c.finish());
     h.remap(&ed);
+    h.add_code(found);
     Some((t, side))
 }
 

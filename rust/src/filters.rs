@@ -1,22 +1,17 @@
-//! Branch filter for ARM64 executables, and removal of long repeats.
+//! Removal of long repeats, and the branch filter of old archives.
 
 use crate::common::*;
 use crate::frame::{LAYER_COPIES, LAYER_DEDUP};
 use crate::media::*;
 
 // ---------- branch filter ----------
-// Calls and jumps hold distances relative to their own position. Turned into
-// absolute targets, calls of the same function look the same everywhere.
+// Only for old archives: relative call targets were made absolute, in place. Encoders used
+// it for x86 before 1.2 and for ARM64 before 1.3; `split` and `arm64` do this better now.
 
 const X86: u64 = 1;
 const ARM64: u64 = 2;
-struct Code {
-    a: usize,
-    len: usize,
-}
 
-/// Only for archives made before 1.2; now `split` does this better. The encoder walked
-/// backwards.
+/// The encoder walked backwards.
 fn x86_inverse(p: &mut [u8]) {
     for i in 0..p.len().saturating_sub(4) {
         let q = &mut p[i..i + 5];
@@ -27,121 +22,13 @@ fn x86_inverse(p: &mut [u8]) {
         }
     }
 }
-fn arm64(p: &mut [u8], inverse: bool) {
+fn arm64_inverse(p: &mut [u8]) {
     for (i, q) in (0u32..).zip(p.chunks_exact_mut(4)) {
         let v = le32(q, 0);
-        if v >> 26 != 0x25 {
-            continue; // not BL
-        }
-        let t = if inverse { v.wrapping_sub(i) } else { v.wrapping_add(i) };
-        q.copy_from_slice(&(0x25 << 26 | t & 0x3ff_ffff).to_le_bytes());
-    }
-}
-
-/// Code sections of the ARM64 executable at `i`, at most 96. `i + 256 < b.len()`. They
-/// may be cut off by the end of the data.
-fn code_regions(b: &[u8], i: usize) -> Vec<Code> {
-    let mut out = Vec::new();
-    let p = &b[i..];
-    let m = p.len() as u64;
-    let mut add = |off: u32, len: u32| {
-        if off as u64 <= m {
-            out.push(Code { a: i + off as usize, len: (len as u64).min(m - off as u64) as usize });
-        }
-    };
-    if has(p, 0, b"MZ") {
-        // Windows: PE
-        let pe = le32(p, 60) as usize;
-        if !(64..=4096).contains(&pe) || pe + 24 > p.len() || !has(p, pe, b"PE\0\0") {
-            return out;
-        }
-        let (mach, ns, opt) = (le16(p, pe + 4), le16(p, pe + 6) as usize, le16(p, pe + 20) as usize);
-        if mach != 0xaa64 {
-            return out;
-        }
-        for k in 0..ns.min(96) {
-            let s = pe + 24 + opt + 40 * k;
-            if s + 40 > p.len() {
-                break;
-            }
-            if le32(p, s + 36) & 0x20 != 0 {
-                add(le32(p, s + 20), le32(p, s + 16)); // IMAGE_SCN_CNT_CODE
-            }
-        }
-    } else if has(p, 0, b"\x7fELF") && p[5] == 1 {
-        // Linux and others: little-endian ELF
-        let w64 = p[4] == 2;
-        if le16(p, 18) != 183 {
-            return out;
-        }
-        let ph = le32(p, if w64 { 32 } else { 28 }) as u64;
-        let es = le16(p, if w64 { 54 } else { 42 }) as u64;
-        let cnt = le16(p, if w64 { 56 } else { 44 }) as u64;
-        for k in 0..cnt.min(64) {
-            let s = ph + es * k;
-            if es < 32 || s + 56 > m {
-                break;
-            }
-            let s = s as usize;
-            let flags = le32(p, s + if w64 { 4 } else { 24 });
-            if le32(p, s) == 1 && flags & 1 != 0 {
-                add(le32(p, s + if w64 { 8 } else { 4 }), le32(p, s + if w64 { 32 } else { 16 })); // PT_LOAD, executable
-            }
-        }
-    } else if le32(p, 0) == 0xfeed_facf {
-        // macOS: 64-bit Mach-O
-        if le32(p, 4) != 0x0100_000c {
-            return out;
-        }
-        let mut s = 32;
-        for _ in 0..le32(p, 16).min(64) {
-            if s + 72 > p.len() {
-                break;
-            }
-            let l = le32(p, s + 4) as usize;
-            if le32(p, s) == 0x19 && has(p, s + 8, b"__TEXT\0") {
-                add(le32(p, s + 40), le32(p, s + 48));
-            }
-            if l < 8 || l > p.len() - s {
-                break;
-            }
-            s += l;
+        if v >> 26 == 0x25 {
+            q.copy_from_slice(&(0x25 << 26 | v.wrapping_sub(i) & 0x3ff_ffff).to_le_bytes()); // BL
         }
     }
-    out
-}
-
-/// Filters `b` in place and returns the side information; `None`: nothing to do, `b` is
-/// unchanged.
-pub(crate) fn branch_forward(b: &mut std::borrow::Cow<[u8]>) -> Option<Vec<u8>> {
-    let n = b.len();
-    let (mut end, mut regions, mut i) = (0, 0, 0);
-    let mut list = Vec::new();
-    while i + 256 < n {
-        let mut skip = 0;
-        if matches!((b[i], b[i + 1]), (b'M', b'Z') | (0x7f, b'E') | (0xcf, 0xfa)) {
-            let found = code_regions(b, i);
-            skip = found.iter().map(|c| c.a + c.len - i).max().unwrap_or(0);
-            for c in found {
-                if c.a < end || c.len < 64 {
-                    continue; // regions must be ordered and disjoint
-                }
-                arm64(&mut b.to_mut()[c.a..c.a + c.len], false); // never touches the caller's data
-                put_varint(&mut list, (c.a - end) as u64);
-                put_varint(&mut list, (c.len as u64) << 2 | ARM64);
-                end = c.a + c.len;
-                regions += 1;
-            }
-        }
-        i += skip.max(1);
-    }
-    if regions == 0 {
-        return None;
-    }
-    let mut side = Vec::new();
-    put_varint(&mut side, regions);
-    side.extend(list);
-    Some(side)
 }
 pub(crate) fn branch_inverse(b: &mut [u8], side: &[u8]) -> Res<()> {
     let mut r = Rd::new(side);
@@ -157,7 +44,7 @@ pub(crate) fn branch_inverse(b: &mut [u8], side: &[u8]) -> Res<()> {
         end = a + len as usize;
         match v & 3 {
             X86 => x86_inverse(&mut b[a..end]),
-            ARM64 => arm64(&mut b[a..end], true),
+            ARM64 => arm64_inverse(&mut b[a..end]),
             _ => return Err(Fail::Corrupt),
         }
     }
@@ -265,7 +152,7 @@ pub(crate) fn dedup_forward(b: &[u8], groups: usize, h: &mut Hints) -> Option<(u
                 l -= l % ALIGN;
                 let min = if zone < n && (src / zone != a / zone || !is_text(here)) { SHORT_MIN } else { NEAR_MIN };
                 // pictures and sound lose their geometry if parts disappear
-                if l >= min && (l >= 4 * SEG || h.at(a, a + l.min(SEG)).is_none()) {
+                if l >= min && (l >= 4 * SEG || h.at(a, a + l.min(SEG)).is_none_or(|x| x.par >= PAR_CODE)) {
                     copies.push((a, src, l));
                     pos = a + l;
                     done = pos;
@@ -349,18 +236,6 @@ pub(crate) fn dedup_inverse(layer: u8, t: &[u8], side: &[u8], out: &mut [u8]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn branches() {
-        let s: Vec<u8> = (0..4003u32).map(|i| [0xe8, i as u8, 0, 3, 0xff, 0x97, 0, 0x94][(i % 8) as usize]).collect();
-        let mut t = s.clone();
-        arm64(&mut t, false);
-        assert!(t != s);
-        arm64(&mut t, true);
-        assert!(t == s);
-        x86_inverse(&mut [0xe8; 4]);
-        x86_inverse(&mut []);
-    }
 
     #[test]
     fn repeats() {

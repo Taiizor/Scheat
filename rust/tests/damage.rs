@@ -8,9 +8,20 @@ use scheat::{DecompressOptions, Error, Options};
 fn damaged_archives() {
     let Some(dir) = testdata() else { return };
     let mut rng = Rng(88172645463325252);
-    for name in
-        ["office.zip", "document.pdf", "mixed.bin", "photo_prog.jpg", "chart.gif", "stereo24.wav", "program.exe", "mail.eml", "machine.bin", "copies.gz"]
-    {
+    for name in [
+        "office.zip",
+        "document.pdf",
+        "mixed.bin",
+        "photo_prog.jpg",
+        "chart.gif",
+        "stereo24.wav",
+        "program.exe",
+        "mail.eml",
+        "machine.bin",
+        "opcodes.bin",
+        "arm64.bin",
+        "copies.gz",
+    ] {
         let sample = load(&dir.join("samples").join(name));
         let limits = DecompressOptions::new().threads(2).max_output(sample.len() as u64 * 4 + 1000);
         for level in [1, 4, 7] {
@@ -60,7 +71,7 @@ fn garbage() {
     for round in 0..4000 {
         let body: Vec<u8> = (0..400).map(|_| if rng.below(3) == 0 { rng.below(8) as u8 } else { rng.next() as u8 }).collect();
         let content = if round % 2 == 0 { rng.below(1 << 20) } else { rng.below(3000) };
-        let data = frame(rng.below(10) as u8, rng.below(8) as u8, content as u64, 200, &body);
+        let data = frame(rng.below(10) as u8, rng.below(16) as u8, content as u64, 200, &body);
         assert!(scheat::frame_info(&data).is_ok());
         assert!(scheat::decompress_with(&data, &limits).is_err());
     }

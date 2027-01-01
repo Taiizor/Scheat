@@ -299,7 +299,7 @@ pub(crate) fn analyse(threads: usize, x: &Analysis) -> Res<(Vec<u8>, Vec<u32>)> 
         }
         let (mut same, mut all) = (0, 0);
         for k in i.saturating_sub(4)..(i + 5).min(nseg) {
-            if kind[k] == SEG_GEN && p[k] != 0 {
+            if kind[k] == SEG_GEN && p[k] != 0 && p[k] < PAR_CODE {
                 all += 1;
                 same += (p[k] == p[i]) as usize;
             }

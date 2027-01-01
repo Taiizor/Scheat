@@ -3,9 +3,12 @@
 //! ideas of Matt Mahoney's PAQ family. (`mix.c`, `mix_code.inc`)
 //!
 //! Parameter of a segment: 0 text, 1 binary, 2..=16383 records of that many
-//! bytes, or [`pix_par`] for 8-bit pixels.
+//! bytes, [`pix_par`] for 8-bit pixels, or [`PAR_X86`] and [`PAR_ARM64`] for machine code
+//! without its addresses.
 
+use crate::code::{Arm, X86};
 use crate::common::*;
+use crate::media::{PAR_ARM64, PAR_CODE, PAR_X86};
 use crate::rls::*;
 
 const MIX_CTX: usize = 14;
@@ -515,21 +518,28 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
 ) -> Res<()> {
     let mask = mx.tab_mask;
     let row = (par & 16383) as usize;
-    let bpp = PIX_BPP[(par >> 14 & 3) as usize];
-    let mode = if bpp != 0 { 3 } else { par.min(2) as usize };
+    let bpp = if par < PAR_CODE { PIX_BPP[(par >> 14 & 3) as usize] } else { 0 };
+    // text, binary, records, pixels, x86, ARM64
+    let mode = match par {
+        PAR_ARM64.. => 5,
+        PAR_X86.. => 4,
+        _ if bpp != 0 => 3,
+        _ => par.min(2) as usize,
+    };
+    let set = mode.min(3); // code borrows the weights for pixels
     // plain orders come first
     let nord = match (FULL, mode) {
         (1, 0) => 5,
         (1 | 2, _) => 6,
-        (_, 0 | 1) => 4,
         (_, 2) => 2,
-        _ => 6,
+        (_, 3) => 6,
+        _ => 4,
     };
     let ctx = contexts(FULL);
     let lane_o0 = 2 * ctx;
     let orders = (1 << nord) - 1;
-    let ind = &mut mx.ind[mode];
-    let (w_c0, w_state, w_final) = (&mut mx.w_c0[mode], &mut mx.w_state[mode], &mut mx.w_final[mode]);
+    let ind = &mut mx.ind[set];
+    let (w_c0, w_state, w_final) = (&mut mx.w_c0[set], &mut mx.w_state[set], &mut mx.w_final[set]);
     let (apm1, apm2) = (&mut *mx.apm1, &mut *mx.apm2);
     let per_ctx = (mask as usize + 1) * BUCKET;
     let mut off = [0; 24];
@@ -540,6 +550,7 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
     let (mut word, mut prev, mut prev2) = (mx.word, mx.prev, mx.prev2);
     let (mut line, mut line2, mut mptr, mut mlen) = (mx.line, mx.line2, mx.mptr, mx.mlen);
     let s = &mut s[..end];
+    let (mut x86, mut arm) = (X86::new(), (mode == 5).then(Arm::new));
 
     for pos in a..end {
         // ---- contexts for this byte ----
@@ -547,7 +558,7 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
         let c1 = c4 & 255;
         let mh = ((c8 & 0xffff_ffff_ffff).wrapping_mul(GOLD64) >> mx.mm_shift) as usize;
         let mut h = [0u32; MIX_CTX]; // only CTX are used
-        let mut col = 0u32;
+        let (mut col, mut near) = (0u32, c1);
         let (mut pd, mut pd32, mut slope) = (0.0, 0, 0);
         match mode {
             0 => {
@@ -636,6 +647,15 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
                     h[13] = m(col << 8 | (c4 >> 8 & 255), 0x85EB_CA6B).wrapping_add(15);
                 }
             }
+            4 => {
+                col = x86.contexts::<FULL>(&mut h, c4, order(c8, 2), order(c8, 8));
+                near = col;
+            }
+            5 => {
+                if let Some(arm) = &mut arm {
+                    (col, near) = arm.contexts::<FULL>(&mut h, c4, (pos as u32).wrapping_sub(par) & 3);
+                }
+            }
             _ => {
                 let ch = pos % bpp;
                 pd = pix_predict(&mut mx.ir[ch & 3], s, pos, lim, off);
@@ -705,12 +725,12 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
             mx.seen += 1;
         }
         let wbs = match mode {
-            3 => &mut mx.w_pix[(col as usize & 255) * 8..][..8],
+            3.. => &mut mx.w_pix[(col as usize & 255) * 8..][..8],
             2 => &mut mx.w_col[(col as usize & 255) * 8..][..8],
             _ => &mut mx.w_c1[c1 as usize * 8..][..8],
         };
         let o3 = m(c4 & 0xff_ffff, GOLD) >> 16;
-        let o1 = if mode == 3 { col } else { c1 };
+        let o1 = if mode == 3 { col } else { near };
         let byte = if DECODE { 0 } else { s[pos] as u32 };
         if !DECODE {
             // the whole byte is known
@@ -854,6 +874,8 @@ fn mix_code<const FULL: usize, const NA: usize, const LANES: usize, const DECODE
         if mode == 3 {
             mx.ierr[pos & (PIX_ERR - 1)] = ch.abs_diff(col) as u16;
             mx.ir[(pos % bpp) & 3].update(ch as f64 - pd);
+        } else if mode == 4 {
+            x86.next((c8 >> 8) as u8, c1 as u8, ch as u8, par & 1 != 0);
         }
         c8 = c8 << 8 | ch as u64;
         if (b'A' as u32..=b'Z' as u32).contains(&ch) {
@@ -941,7 +963,7 @@ mod tests {
         let mut r = Rng(5);
         let s: Vec<u8> = (0..9000u32).map(|i| if i % 300 < 200 { b"the quick brown fox\n"[i as usize % 20] } else { (i / 9 + r.next() % 3) as u8 }).collect();
         for full in 0..3 {
-            for par in [0, 1, 2, 20, 16383, pix_par(33, 1), pix_par(96, 2), pix_par(400, 3)] {
+            for par in [0, 1, 2, 20, 16383, pix_par(33, 1), pix_par(96, 2), pix_par(400, 3), PAR_X86, PAR_X86 + 1, PAR_ARM64, PAR_ARM64 + 3] {
                 let mut t = s.clone();
                 let mut c = Rc::encoder();
                 let mut m = Mix::new(s.len(), full, 12).unwrap();

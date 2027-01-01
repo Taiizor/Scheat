@@ -2,6 +2,7 @@
 //! The format is described in docs/FORMAT.md of the main repository.
 
 use crate::analyse::*;
+use crate::arm64::*;
 use crate::common::*;
 use crate::filters::*;
 use crate::lz::*;
@@ -22,6 +23,8 @@ const F_ARCHIVE: u8 = 1;
 const F_STORED: u8 = 2;
 /// Has layers that versions before 1.2 do not know.
 const F_LAYERS: u8 = 4;
+/// Has layer 6 or segments of machine code: since 1.3.
+const F_CODE: u8 = 8;
 /// Transformed data of one frame.
 const T_MAX: u64 = 1 << 31;
 const SIG_GROUP: usize = 1 << 20;
@@ -41,6 +44,7 @@ const LAYER_BRANCH: u8 = 2;
 pub(crate) const LAYER_DEDUP: u8 = 3;
 const LAYER_SPLIT: u8 = 4;
 pub(crate) const LAYER_COPIES: u8 = 5;
+const LAYER_ARM64: u8 = 6;
 
 const CODEC_LZ: u8 = 0;
 const CODEC_LITE: u8 = 1;
@@ -327,7 +331,7 @@ impl Header {
             return Err(Error::Corrupt);
         }
         let (level, flags) = (b[4] & 15, b[5]);
-        if flags & !(F_ARCHIVE | F_STORED | F_LAYERS) != 0 {
+        if flags & !(F_ARCHIVE | F_STORED | F_LAYERS | F_CODE) != 0 {
             return Err(Error::Version); // features we do not know
         }
         let [content, body, memory] = v;
@@ -410,8 +414,9 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
         media_scan(&cur, &mut hints);
         hints.sort();
     }
-    if let Some(side) = branch_forward(&mut cur) {
-        push(&mut layers, LAYER_BRANCH, cur.len(), side);
+    if let Some((t, side)) = arm64_forward(threads, &cur, &mut hints)? {
+        push(&mut layers, LAYER_ARM64, cur.len(), side);
+        cur = Cow::Owned(t);
     }
     if let Some((t, side)) = split_forward(threads, &cur, &mut hints) {
         push(&mut layers, LAYER_SPLIT, cur.len(), side);
@@ -484,7 +489,13 @@ fn compress_frame(src: &[u8], level: u8, threads: usize, recompress: bool) -> Re
     }
     let mut out = Vec::with_capacity(total + HEADER_MAX);
     let memory = p.memory_mib(n as u64, &layers, scratch);
-    let flags = if layers.iter().any(|l| l.id >= LAYER_SPLIT) { F_LAYERS } else { 0 };
+    let mut flags = 0;
+    if layers.iter().any(|l| l.id == LAYER_SPLIT || l.id == LAYER_COPIES) {
+        flags |= F_LAYERS;
+    }
+    if layers.iter().any(|l| l.id == LAYER_ARM64) || p.kind.iter().zip(&p.par).any(|(&k, &p)| k == SEG_GEN && p >= PAR_CODE) {
+        flags |= F_CODE;
+    }
     Header { level, flags, content: n as u64, body: total as u64, memory }.put(&mut out);
     out.extend(b);
     for part in parts {
@@ -519,8 +530,13 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
     let mut layers = Vec::new();
     for i in 0..nl {
         let (id, org, side_len) = (r.u8()?, r.varint()?, r.varint()?);
-        let last = if h.flags & F_LAYERS != 0 { LAYER_COPIES } else { LAYER_DEDUP };
-        if !(LAYER_RECOMPRESS..=last).contains(&id) || org > cap || (i == 0 && org != content as u64) {
+        let need = match id {
+            LAYER_RECOMPRESS..=LAYER_DEDUP => 0,
+            LAYER_SPLIT | LAYER_COPIES => F_LAYERS,
+            LAYER_ARM64 => F_CODE,
+            _ => return BAD,
+        };
+        if h.flags & need != need || org > cap || (i == 0 && org != content as u64) {
             return BAD;
         }
         layers.push(Layer { id, org: org as usize, side_len, side: Cow::Borrowed(&[]) });
@@ -542,7 +558,11 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
         let mut q = 0;
         if k != SEG_RAW {
             q = u32::try_from(r.varint()?).map_err(|_| Fail::Corrupt)?;
-            let ok = if k == SEG_GEN { q <= 65535 && (q >> 14 == 0 || q & 16383 >= 32) } else { sig_par_ok(k, q) };
+            let ok = match k {
+                SEG_GEN if q >= PAR_CODE => h.flags & F_CODE != 0 && code_par_ok(q),
+                SEG_GEN => q >> 14 == 0 || q & 16383 >= 32,
+                _ => sig_par_ok(k, q),
+            };
             if !ok {
                 return BAD;
             }
@@ -615,6 +635,8 @@ fn decompress_body(b: &[u8], h: &Header, threads: usize, dst: &mut [u8]) -> Res<
             dedup_inverse(l.id, &t, &l.side, to)?;
         } else if l.id == LAYER_SPLIT {
             split_inverse(&t, &l.side, to)?;
+        } else if l.id == LAYER_ARM64 {
+            arm64_inverse(&t, &l.side, to)?;
         } else {
             let max_scratch = (h.memory << 20).saturating_sub(content as u64 + layer_memory(&layers, i, tn));
             recompress_inverse(threads, &t, &l.side, to, max_scratch)?;

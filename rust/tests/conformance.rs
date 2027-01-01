@@ -64,7 +64,7 @@ fn regressions() {
     let packed = scheat::compress(&data, &Options::new().level(2)).unwrap();
     assert!(scheat::decompress(&packed).unwrap() == data);
     // archives of earlier versions
-    for (sample, level) in [("program.exe", 3), ("program.exe", 7), ("mixed.bin", 7)] {
+    for (sample, level) in [("program.exe", 3), ("program.exe", 7), ("mixed.bin", 7), ("arm64.elf", 3), ("machine.bin", 7), ("copies.gz", 7)] {
         let old = load(&dir.join(format!("old/{sample}.{level}.scheat")));
         assert!(scheat::decompress(&old).unwrap() == load(&dir.join("samples").join(sample)), "old {sample} {level}");
     }

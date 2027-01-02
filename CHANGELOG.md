@@ -21,8 +21,8 @@ tables, logs and markup. In most cases, the results are a little smaller, too.
 - At levels 6 to 9, the model goes on with a repeat after a difference. Files become about 1 % smaller on average,
   some programs 3 % and some old Office files 8 %. No file of the benchmark grew by more than 1 %.
 - **Archives of levels 6 to 9 need Scheat 1.5 or newer.** Older versions refuse them and say that the file was
-  written by a newer version. Files of all older versions can be read, and levels 1 to 5 still write archives that older
-  versions read.
+  written by a newer version. Files of all older versions can be read, and levels 0 to 5 write exactly the same
+  archives as version 1.4.
 
 ## [1.4.0]
 

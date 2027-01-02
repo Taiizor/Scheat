@@ -75,11 +75,14 @@ library (gcc 13 -O3, AVX2):
 |---|---|---|
 | Level 3, text / programs | 5.7 / 5.1 MB/s | 42 / 33 MB/s |
 | Level 5, text / programs | 1.7 / 2.3 MB/s | 48 / 34 MB/s |
+| Level 6, text / programs | 2.8 / 0.65 MB/s | 9.5 / 0.70 MB/s |
 | Level 7, text / programs | 0.43 / 0.42 MB/s | 0.44 / 0.42 MB/s |
 | Time relative to C, levels 3 and 5 | 1.2 to 1.3 | 0.9 to 1.0 |
-| Time relative to C, level 7 | 2.3 to 2.4 | 2.3 to 2.4 |
+| Time relative to C, level 6, text | 1.6 | 1.1 |
+| Time relative to C, level 7 | 2.2 to 2.5 | 2.3 to 2.4 |
 
-The difference at levels 6 to 9 comes from vector instructions and large memory pages, which Go
+Level 6 sorts prose and databases of 2 MB and more, which is much faster than predicting every bit. Apart from that,
+the difference at levels 6 to 9 comes from vector instructions and large memory pages, which Go
 does not offer. More threads help from about 1 MB of input on at levels 6 and 7, and from 8 to 32 MB
 at the others.
 

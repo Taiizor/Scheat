@@ -22,7 +22,7 @@ aynısını** geri kurar.
   <img src="docs/images/everyday-light.svg" alt="Grafik: günlük dosyaların sıkışmış boyutu, scheat -9 ve diğer programların en iyisi">
 </picture>
 
-Scheat'in ayarlanmasında kullanılmamış 86 açık dosyada (127 MB) `scheat -9`, diğer 13 programın en iyisinden (`zpaq -m5`) **%10 daha az yer** kaplıyor. İkisinden de yaklaşık 60 kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden (`7z LZMA2 ultra`) %6 daha az yer kaplıyor. Bütün hâlindeki 4 uygulamada (799 MB) 5. düzey, iki 7-Zip ayarının en iyisinden %2 daha az, 7. düzey ise %20 daha az yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)
+Scheat'in ayarlanmasında kullanılmamış 86 açık dosyada (127 MB) `scheat -9`, diğer 13 programın en iyisinden (`zpaq -m5`) **%11 daha az yer** kaplıyor. İkisinden de yaklaşık 50 kat hızlı açılan varsayılan 5. düzey ise geri kalanların en iyisinden (`7z LZMA2 ultra`) %6 daha az yer kaplıyor. Bütün hâlindeki 4 uygulamada (799 MB) 5. düzey, iki 7-Zip ayarının en iyisinden %2 daha az, 7. düzey ise %21 daha az yer kaplıyor. [Bütün sayılar, yöntem ve Scheat'in kaybettiği yerler](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **İçine baktığı türler:** ZIP ve ZIP tabanlı her şey (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF,
@@ -89,10 +89,10 @@ Girdi dosyaları asla silinmez, `--force` verilmedikçe hiçbir şeyin üzerine 
 | 3 | günlük yedekler | %29.6 | 4.9 | 42 | 81 MiB |
 | 4 | biraz daha küçük | %26.4 | 2.7 | 43 | 121 MiB |
 | 5 | **varsayılan**: çoğunlukla xz ve 7-Zip'ten küçük, hızlı açılır | %25.6 | 2.1 | 45 | 124 MiB |
-| 6 | süresi kısıtlı arşivler | %21.1 | 1.5 | 1.5 | 290 MiB |
-| 7 | arşivler | %20.3 | 0.9 | 0.9 | 402 MiB |
-| 8 | uzun süreli arşivler | %19.9 | 0.9 | 0.9 | 725 MiB |
-| 9 | en küçük sonuç, sabır ister | %19.4 | 0.8 | 0.7 | 964 MiB |
+| 6 | süresi kısıtlı arşivler; düz metin ve veritabanlarında hızlı | %20.6 | 2.9 | 3.9 | 271 MiB |
+| 7 | arşivler | %20.2 | 1.0 | 1.0 | 402 MiB |
+| 8 | uzun süreli arşivler | %19.8 | 1.0 | 1.0 | 725 MiB |
+| 9 | en küçük sonuç, sabır ister | %19.3 | 0.8 | 0.8 | 964 MiB |
 
 Boyut özgün hâlin yüzdesi, hızlar tek iş parçacığıyla MB/sn; `dickens`, `ooffice`, `osdb`, `xml` dosyalarında (31.78 MB), sanal bir sunucuda ölçüldü. Karşılaştırma için `xz -9e`: %26.9, 1.6, 76. 1-5. düzeylere sonucu açıp karşılaştırma da dâhildir. Office, PDF ve resim dosyalarında kazanç bu dosyalardan çok daha büyüktür. Büyük girdilerde birden çok iş parçacığı kullanılır.
 <!-- /bench:levels -->

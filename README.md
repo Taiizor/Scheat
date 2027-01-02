@@ -22,7 +22,7 @@ compressed inside. Scheat takes them apart, models their real content, and puts 
   <img src="docs/images/everyday-light.svg" alt="Chart: compressed size of everyday files, scheat -9 next to the best other program">
 </picture>
 
-On 86 public files (127 MB) that Scheat was not tuned for, `scheat -9` needs **10 % less space** than the best of 13 other programs (`zpaq -m5`). The default level 5, which unpacks about 60 times as fast as either, needs 6 % less than the best of the rest (`7z LZMA2 ultra`). For 4 whole applications (799 MB), level 5 needs 2 % less space than the best of two 7-Zip settings, and level 7 20 % less. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)
+On 86 public files (127 MB) that Scheat was not tuned for, `scheat -9` needs **11 % less space** than the best of 13 other programs (`zpaq -m5`). The default level 5, which unpacks about 50 times as fast as either, needs 6 % less than the best of the rest (`7z LZMA2 ultra`). For 4 whole applications (799 MB), level 5 needs 2 % less space than the best of two 7-Zip settings, and level 7 21 % less. [All numbers, the method, and where Scheat loses](docs/BENCHMARKS.md)
 <!-- /bench:summary -->
 
 - **Looks inside** ZIP and everything built on it (DOCX, XLSX, PPTX, ODT, EPUB, JAR, APK, …), PDF, PNG,
@@ -87,10 +87,10 @@ Inputs are never deleted and nothing is overwritten without `--force`. See `sche
 | 3 | daily backups | 29.6 % | 4.9 | 42 | 81 MiB |
 | 4 | a bit smaller | 26.4 % | 2.7 | 43 | 121 MiB |
 | 5 | **default**: usually smaller than xz and 7-Zip, unpacks quickly | 25.6 % | 2.1 | 45 | 124 MiB |
-| 6 | archives on a smaller time budget | 21.1 % | 1.5 | 1.5 | 290 MiB |
-| 7 | archives | 20.3 % | 0.9 | 0.9 | 402 MiB |
-| 8 | long-term archives | 19.9 % | 0.9 | 0.9 | 725 MiB |
-| 9 | the smallest result, patience required | 19.4 % | 0.8 | 0.7 | 964 MiB |
+| 6 | archives on a smaller time budget; fast with prose and databases | 20.6 % | 2.9 | 3.9 | 271 MiB |
+| 7 | archives | 20.2 % | 1.0 | 1.0 | 402 MiB |
+| 8 | long-term archives | 19.8 % | 1.0 | 1.0 | 725 MiB |
+| 9 | the smallest result, patience required | 19.3 % | 0.8 | 0.8 | 964 MiB |
 
 Size in percent of the original, MB/s with one thread, for `dickens`, `ooffice`, `osdb`, `xml` (31.78 MB) on a virtual server; for comparison, `xz -9e`: 26.9 %, 1.6, 76. Levels 1-5 include decompressing and comparing the result. Office files, PDFs and pictures gain far more than these files. Larger inputs use several threads.
 <!-- /bench:levels -->

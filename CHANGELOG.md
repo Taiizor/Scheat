@@ -18,8 +18,8 @@ tables, logs and markup. In most cases, the results are a little smaller, too.
   size changes by -5 to +2 %. Larger blocks also use several processors.
 - Levels 6 to 9 code bytes that are almost certain with one decision instead of eight. Tables, logs and XML are
   decompressed 2 to 3 times as fast, programs about 1.1 times. Prose at levels 7 to 9 stays as fast as it was.
-- At levels 6 to 9, the model goes on with a repeat after a difference. Files become 0.3 to 1.5 % smaller on
-  average, some programs up to 4 %.
+- At levels 6 to 9, the model goes on with a repeat after a difference. Files become about 1 % smaller on average,
+  some programs 3 % and some old Office files 8 %. No file of the benchmark grew by more than 1 %.
 - **Archives of levels 6 to 9 need Scheat 1.5 or newer.** Older versions refuse them and say that the file was
   written by a newer version. Files of all older versions can be read, and levels 1 to 5 still write archives that older
   versions read.

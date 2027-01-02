@@ -49,13 +49,14 @@ directories, is part of the [main repository](https://github.com/Taiizor/Scheat)
 ## How fast is it?
 
 Scheat trades time for size. Measured with one thread on a cloud server (Xeon at 2.3 GHz) with files of 5 MB: level 5
-compresses 2 to 3 MB per second and decompresses much faster; level 7 handles 0.6 to 0.7 MB per
-second in both directions and needs several hundred megabytes of memory. PDF and Office files take
+compresses 2 to 3 MB per second and decompresses much faster; level 7 handles 0.5 to 0.7 MB per
+second in both directions and needs several hundred megabytes of memory. Level 6 decompresses prose and databases
+of 2 MB and more at 10 MB per second. PDF and Office files take
 longer, because their unpacked content is several times larger. If you need hundreds of megabytes
 per second, use zstd or LZ4.
 
-Compared with the C implementation, this crate is about as fast at levels 1-5. At level 7 it takes 1.3 to 1.7 times
-as long. The C code selects AVX2 at run time and
+Compared with the C implementation, this crate is about as fast at levels 1-5, and with sorted text at level 6. At level 7 it takes
+1.2 to 1.9 times as long. The C code selects AVX2 at run time and
 asks the operating system for large memory pages; safe Rust can do neither. On Linux with glibc you
 can get the second part from outside: with the environment variable
 `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`, level 7 needed about 15 % less time in our tests.

@@ -133,7 +133,7 @@ def write(r, programs, path):
     w("## Method\n")
     sysinfo = r.get("system", {})
     w(f"- **Machine:** {sysinfo.get('cpu', '?')}, {sysinfo.get('os', '?')}. A virtual machine with 4 virtual CPUs; absolute speeds will differ on yours, the order should not.")
-    w("- **Sizes** are exact file sizes of the archives, including headers. **Speed** was measured with nothing else running, in two rounds over all programs; the better time of each counts, because other users of the same computer disturb the measurements.")
+    w("- **Sizes** are exact file sizes of the archives, including headers. **Speed** was measured with nothing else running, in two rounds over all programs; the better time of each counts, because other users of the same computer disturb the measurements. Levels 6-9 were measured again for version 1.5, on the same computer; the other rows are those of version 1.4, because nothing changed there.")
     w("- **Settings:** the strongest usual setting of every program plus some fast ones. The exact commands are in `PROGRAMS` in `bench/bench.py`.")
     w("- **Fairness:** corpora are downloaded from fixed versions, so anyone can repeat the measurements:\n")
     w("```sh\ncmake -S c -B c/build && cmake --build c/build --parallel\npython3 bench/bench.py fetch\npython3 bench/bench.py sizes      # hours, runs in parallel\npython3 bench/bench.py speed      # on an idle machine\npython3 bench/bench.py apps       # the same\npython3 bench/bench.py report\n```\n")
